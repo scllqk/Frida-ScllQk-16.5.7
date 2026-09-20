@@ -72,6 +72,20 @@ for f in (CORE / "src").rglob("*-host-session.vala"):
 sub(CORE / "lib" / "agent" / "agent-glue.c",
     "frida_agent_main (state->agent_parameters", "scllqk_agent_main (state->agent_parameters",
     label="agent-glue.c 调用点")
+# valala 生成头的 include 同步（vala_header: frida-agent.h -> scllqk-agent.h 后，
+# 源码 include 不跟着改 = fatal error: 'frida-agent.h' file not found（2026-09 CI 实测）
+sub(CORE / "lib" / "agent" / "agent-glue.c", '#include "frida-agent.h"',
+    '#include "scllqk-agent.h"', label="agent-glue.c include")
+sub(CORE / "lib" / "gadget" / "gadget-glue.c", '#include "frida-gadget.h"',
+    '#include "scllqk-gadget.h"', label="gadget-glue.c include")
+sub(CORE / "lib" / "gadget" / "gadget-darwin.m", '#include "frida-gadget.h"',
+    '#include "scllqk-gadget.h"', label="gadget-darwin.m include")
+sub(CORE / "src" / "linux" / "frida-helper-backend-glue.c",
+    '#include "frida-helper-backend.h"', '#include "scllqk-helper-backend.h"',
+    label="helper-backend-glue.c include")
+sub(CORE / "src" / "linux" / "frida-helper-backend-types.c",
+    '#include "frida-helper-backend.h"', '#include "scllqk-helper-backend.h"',
+    label="helper-backend-types.c include")
 sub(CORE / "lib" / "agent" / "frida-agent.symbols", "frida_agent_main", "scllqk_agent_main",
     label="frida-agent.symbols")
 sub(CORE / "lib" / "agent" / "frida-agent.version", "frida_agent_main;", "scllqk_agent_main;",
@@ -285,6 +299,18 @@ for old in ["frida-helper", "frida-agent", "frida-gadget", "frida-server"]:
 build_py.write_text(s, encoding="utf-8")
 print(f"  [ok] compat/build.py 常量 sed x{n}")
 changed.append(("compat/build.py 常量", "subprojects/frida-core/compat/build.py", n))
+# frida-core 根 meson.build：helper_name/agent_name/gadget_name 变量（2026-09 CI 实测漏网，
+# 没改 → meson compile 回算 target 时仍找 frida-agent.so，且 helper 生成 segfault 连带）
+for mb_extra in [CORE / "meson.build",
+                 CORE / "src" / "linux" / "helpers" / "meson.build"]:
+    s = mb_extra.read_text(encoding="utf-8")
+    n = 0
+    for old in ["frida-helper", "frida-agent", "frida-gadget", "frida-server"]:
+        n += s.count(old)
+        s = s.replace(old, "scllqk" + old[len("frida"):])
+    mb_extra.write_text(s, encoding="utf-8")
+    print(f"  [ok] {mb_extra.relative_to(TREE)} 引用 sed x{n}")
+    changed.append(("meson 引用 sed2", str(mb_extra.relative_to(TREE)), n))
 # 导出控制文件：frida-agent.{symbols,version,def,x86.symbols} / frida-gadget.* / frida-server.*
 # 源文件：src/linux/frida-helper-*.{vala,c,resources}；⚠️ frida-android.resources 引用
 # 未被 sed 匹配、绝不能改名（改了报反方向错误）。
