@@ -22,9 +22,9 @@ v4 全量替换枚举崩 → A/B 逐类定位 → 全部回退，之后 v6 又�
 | 类别 | 明细 |
 |---|---|
 | 线程名全套 | gum-js-loop/gmain/gdbus/pool-frida/frida-eternal-agent/frida-main-loop/frida-generate-certificate/pool-spawner/gum-modify-thread-worker/gum-%d（保 %d） |
-| GType 类型名 | 带点 Frida.\*（51）等长随机 ✅（patch_v2）；无点号 FridaXXX/GumXXX 保留未随机（见 03 已知残留） |
+| GType 类型名 | 带点 Frida.\* + 无点号 FridaXXX/GumXXX 等长随机 ✅（patch_v2 扩展版；无点号安全性 = v3.4 bisect_rnd 实证） |
 | GError 域 | frida-error-quark / gum-error-quark / frida-selinux-error-quark（quark 进程内一致） |
-| marker | FridaScriptEngine / GLib-GIO / GumScript；**GDBusProxy 例外（GLib 公共类型，保留）** |
+| marker | FridaScriptEngine / GumScript（patch_v2 随机）；**GLib-GIO / GDBusProxy 例外（GLib 公共类型，保留）** |
 | sourcemap/browserify | frida/node_modules、frida/runtime、frida.js、frida-\*-bridge（等长 5→5 wzzbq） |
 | socket 前缀 | `/frida-` 独立串（边界正则！全量 replace 会命中 108 处编译路径）→ `/scllq-` |
 | HTTP 头 | `Frida/` → `Scllqk/`（6=6 等长） |

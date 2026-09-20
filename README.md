@@ -39,7 +39,7 @@ scripts/
   20-build.sh               Docker 编译（铁律: --build=linux-x86_64 + 两次 export NDK）
   30-postbuild-patch.sh     补刀链总装 + 静态验证
   31-patch-strings.py       gmain/gdbus 词边界 + Frida/ 头（等长铁律内置 assert）
-  32-patch-v2.py            JS 模块 ID + 带点 Frida.* GType 随机化（seed 20260807）
+  32-patch-v2.py            JS 模块 ID + 带点/无点 GType 名随机化（seed 20260807）
   33-patch-quark-pool.py    GError quark + pool- 前缀 + /frida- socket 边界正则
   34-patch-java-bridge.py   Java/ObjC 层特征（npm 包）+ 删 runtime 中间产物强制重建
   40-verify-real-device.py  真机 6 项验收（含期望值对照 + 坑位提示）
@@ -59,7 +59,7 @@ docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清�
 | frida:rpc | vala Base64 藏串 + JS join 防 esbuild 折叠 |
 | SELinux | frida_file/frida_memfd → scllqk_file/scllqk_memfd（规则表 4 处同步） |
 | Java 层 | FridaAnonymousClass/allocUtf8String('frida')/prefix:'frida' 全清 |
-| GType | 带点 Frida.* 等长随机化；无点 FridaXXX/GumXXX 保留（字母表排除 f/r/i/d/a） |
+| GType | 带点 Frida.* + 无点 FridaXXX/GumXXX 等长随机化（字母表排除 f/r/i/d/a） |
 
 **有意保留**（客户端 wire 协议依赖，改 = 枚举/注入崩，实测清单见 docs/05-wire-boundary.md）：
 `re.frida.*` 接口名、`frida_promise_impl` 等客户端同串、编译路径、`frida_file` 运行时 label。

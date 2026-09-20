@@ -40,6 +40,7 @@ FAIL=0
 # ⚠️ gmain/gdbus 必须词边界：裸 grep 会命中 gdbus_* 符号 / glib 路径子串（误报，
 #    实测产物内 gdbus 子串 58 处但独立串 0）。见 docs/06-pitfalls.md #16
 for pat in 'js-loop' 'main-loop' 'pool-frida' 'gum-%d' 'frida:rpc' 'Frida/' \
+           'Frida[A-Z]' 'Gum[A-Z]' \
            'frida-error-quark' 'gum-error-quark' 'linjector-' 'pool-%s' '27042' '27052'; do
     n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null | grep -c -- "$pat" || true)
     if [ "$n" != "0" ]; then

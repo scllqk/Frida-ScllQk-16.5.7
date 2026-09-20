@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""产物级补刀 v2：JS 模块 ID + GObject 类型名随机化（2026-08 真机验证版）。
+"""产物级补刀 v2：JS 模块 ID + GObject 类型名随机化（2026-08 真机验证版，2026-09 恢复无点号）。
 
 用户硬性要求（三连拒，见 docs/07-obfuscation-rules.md）：
   ❌ leetspeak（fr1da）—— 归一化即可识别
@@ -7,6 +7,13 @@
   ❌ 常见词（cache）—— 与产物高频词撞名，真机枚举直接崩
   ✅ 随机字母表 qzxvjwkhmbp（排除 f/r/i/d/a 杜绝 frida 近似）+ 固定 seed 可复现
      + 三重校验（≠原文 / 互不相同 / 原产物 0 冲突）
+
+GType 类型名三类全覆盖（2026-09-20 恢复无点号，历史 patch_v3 方案）：
+  带点 Frida.*        —— vala 类 GType（2026-08 单 A/B 实测安全）
+  无点 FridaXXX/GumXXX —— C 侧 GType 注册名（v3.4/v5 轮 bisect_rnd 单 A/B 实测安全：
+                        仅无点号随机化真机枚举/spawn/Java/Native/RPC 全过；
+                        v5 全量崩真凶是 frida:.，与无点号无关——见 docs/05）
+  ⚠️ 新编译产物必须重新单 A/B 再合链（旧产物验证 ≠ 新产物安全，docs/04 判定铁律）
 
 用法: python3 scripts/32-patch-v2.py <产物...>   # 就地修改，先自动备份 .bak
 铁律: 不碰 re.frida.* 接口名（协议）、不碰符号名、不碰 GDBusProxy（GLib 公共类型）、
@@ -17,8 +24,14 @@ import shutil
 import random
 import sys
 
-# GObject 类型名：首字母大写（避免误伤 JS 全局 Frida._loadJava 等下划线属性）
-TYPE_NAME_RE = re.compile(rb"Frida\.[A-Z][A-Za-z0-9_]{1,40}")
+# GObject 类型名正则：首字母大写（避免误伤 JS 全局 Frida._loadJava 等下划线属性）。
+# 无点正则要求 Frida/Gum 后紧跟大写字母 —— "Frida."（带点）/ "Frida_" / "Frida/"
+# / "frida:rpc" 均不匹配；GDBusProxy/GLib-GIO（GLib 公共类型）不匹配 Gum[A-Z]。
+TYPE_NAME_RES = [
+    re.compile(rb"Frida\.[A-Z][A-Za-z0-9_]{1,40}"),  # 带点 Frida.*（vala 类 GType）
+    re.compile(rb"Frida[A-Z][A-Za-z0-9_]{0,40}"),   # 无点 FridaXXX（C 侧 GType）
+    re.compile(rb"Gum[A-Z][A-Za-z0-9_]{0,40}"),     # 无点 GumXXX
+]
 CHARSET = b"qzxvjwkhmbp"  # 排除 f/r/i/d/a
 
 EQUAL_REPS = [
@@ -58,7 +71,10 @@ def patch(path):
         if n:
             data = data.replace(old, new)
             print(f"  eq   {old.decode():28s} x{n}")
-    names = sorted(set(TYPE_NAME_RE.findall(data)))
+    names = set()
+    for rx in TYPE_NAME_RES:
+        names.update(rx.findall(data))
+    names = sorted(names)
     mapping = build_type_mapping(names, data)
     total = 0
     for name, cand in mapping.items():
@@ -66,7 +82,7 @@ def patch(path):
         if n:
             data = data.replace(name, cand)
             total += n
-    print(f"  rnd  Frida.* 类型名: {len(names)} 个, {total} 处")
+    print(f"  rnd  GType 类型名(带点+无点): {len(names)} 个, {total} 处")
     assert len(data) == orig_len, f"LENGTH CHANGED: {orig_len} -> {len(data)}"
     open(path, "wb").write(data)
     print(f"done: {path} ({orig_len} bytes, 等长校验通过)")

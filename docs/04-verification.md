@@ -12,8 +12,9 @@
    - server：DYN PIE、NEEDED 仅 libm/liblog/libdl/libc
    - ⚠️ --dyn-syms 输出名字在第 8 列（awk $5 会取到 Bind 列 → 误判"无 frida 导出"）
 4. **file 检查** ELF 完整（非等长替换会报 "too large section header offset"）
-5. **模式扫描而非清单核验**：`Frida[A-Z]`/`Gum[A-Z]`/`FRIDA_`/`GUM_`/`frida_`/`gum_`/
-   `pool-`/`*-loop` —— 交付笔记的"全 0"只对清单内串成立（v5-final 审计教训）
+5. **模式扫描而非清单核验**：`Frida[A-Z]`/`Gum[A-Z]` 已归入 30-postbuild 硬门禁
+   （32-patch-v2 扩展正则统一随机）；`FRIDA_`/`GUM_`/`frida_`/`gum_`/`pool-`/`*-loop`
+   仍是方法论级扫描 —— 交付笔记的"全 0"只对清单内串成立（v5-final 审计教训）
 
 ## 真机 6 项（40-verify-real-device.py 自动化）
 

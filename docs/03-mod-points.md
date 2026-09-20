@@ -18,7 +18,7 @@
 | 9 | HTTP User-Agent Frida/ | WebSocket 握手抓包 | ✅ Scllqk/ ×3 |
 | 10 | TracerPid 非零 | /proc/self/status | ❌ 官方未解决，行为层 |
 | 11 | Java 层特征 | 反射/ART | ✅ npm 包串全清（34 脚本） |
-| 12 | GType 类型名 | strings 扫 Frida[A-Z] | ✅ 带点 Frida.* 随机化；无点 FridaXXX/GumXXX 保留（未 A/B） |
+| 12 | GType 类型名 | strings 扫 Frida[A-Z] | ✅ 带点 Frida.* + 无点 FridaXXX/GumXXX 等长随机（32 扩展版） |
 
 ## 分层改动
 
@@ -75,11 +75,12 @@
 - rawFridaType → rawScllqkType
 - ⚠️ 改完必须删 runtime 中间产物（两份！见 docs/06-pitfalls.md #17）
 
-### GObject 类型名（patch_v2，产物级）
-- 仅带点 Frida.[A-Z]*（vala 类 GType）→ 等长随机（seed 20260807）
-- ⚠️ 无点 FridaXXX/GumXXX（C 侧注册名）不在任何补刀脚本范围，保留未随机 ——
-  进程内一致即安全（docs/07 实测），但要清需单独 A/B + 加刀，见"已知静态残留"
-- GDBusProxy 例外保留（GLib 公共类型，任何 GIO 程序都有）
+### GObject 类型名（patch_v2，产物级，2026-09-20 恢复无点号）
+- 带点 Frida.[A-Z]*（vala 类 GType）+ 无点 FridaXXX/GumXXX（C 侧注册名）
+  → 等长随机（seed 20260807），32-patch-v2.py 三类正则统一处理
+- 无点号安全性历史实证：v3.4/v5 轮 bisect_rnd（仅无点号随机化）真机全功能过 ✅；
+  v5 全量崩真凶是 `frida:.`（见 docs/05）——恢复实现，但 ⚠️ 新产物必须重新单 A/B
+- GDBusProxy/GLib-GIO 例外保留（GLib 公共类型，任何 GIO 程序都有）
 
 ## 有意保留（wire 协议，改 = 崩）
 见 docs/05-wire-boundary.md。README 也要标注，避免下家误判为漏刀。
@@ -89,7 +90,6 @@
 - `__w/frida` CI 路径少量（可改低优先）
 - gum_* C 符号（静态链接后已大部分 local 化；strip 的 -raw 产物无此问题）
 - FRIDA_\*/GUM_\* 枚举 nickname（客户端 0，可改但需单独 A/B，量大 ~500）
-- 无点 FridaXXX/GumXXX GType 串（C 侧注册名，客户端无同串但未单独 A/B，量大）
 
 ## 强壳内容级扫描的极限（2026-08-16 恒丰/爱加密实测）
 
