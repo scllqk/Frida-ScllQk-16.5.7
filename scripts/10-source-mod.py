@@ -253,27 +253,43 @@ for mb in [CORE / "lib" / "agent" / "meson.build",
            CORE / "server" / "meson.build"]:
     s = mb.read_text(encoding="utf-8")
     n = 0
-    for old, new in [("frida-agent-", "scllqk-agent-"),
-                     ("frida-gadget-", "scllqk-gadget-"),
-                     ("frida-server-", "scllqk-server-")]:
+    # ⚠️ 全量替换（不要带连字符）：磁盘改名是按 frida-agent* glob（含点号形式
+    # .symbols/.version/.def/.h），引用必须同步 —— 只换 frida-agent- 会漏
+    # frida-agent.symbols 等点号引用 → configure 报 File does not exist
+    for old, new in [("frida-agent", "scllqk-agent"),
+                     ("frida-gadget", "scllqk-gadget"),
+                     ("frida-server", "scllqk-server")]:
         n += s.count(old)
         s = s.replace(old, new)
     mb.write_text(s, encoding="utf-8")
     print(f"  [ok] {mb.relative_to(TREE)} 引用 sed x{n}")
     changed.append(("meson 引用 sed", str(mb.relative_to(TREE)), n))
-# src/meson.build 的 helper 引用
-sub(CORE / "src" / "meson.build", "frida-helper-", "scllqk-helper-",
-    label="src/meson.build helper 引用")
-# src/meson.build 还有 frida-server 目标引用（Android server 场景）
+# src/meson.build 的 helper 引用（同样全量，覆盖 frida-helper.version 等点号形式）
 s = (CORE / "src" / "meson.build").read_text(encoding="utf-8")
-if "frida-server" in s:
-    s = s.replace("frida-server", "scllqk-server")
-    (CORE / "src" / "meson.build").write_text(s, encoding="utf-8")
-    print("  [ok] src/meson.build server 引用")
-    changed.append(("src/meson.build server 引用", "subprojects/frida-core/src/meson.build", 1))
+n = 0
+for old, new in [("frida-helper", "scllqk-helper"), ("frida-server", "scllqk-server")]:
+    n += s.count(old)
+    s = s.replace(old, new)
+(CORE / "src" / "meson.build").write_text(s, encoding="utf-8")
+print(f"  [ok] src/meson.build helper+server 引用 x{n}")
+changed.append(("src/meson.build 引用", "subprojects/frida-core/src/meson.build", n))
+# compat/build.py：路径含 "build" 会被排除规则跳过（踩坑 #12），其 HELPER/AGENT/
+# GADGET/SERVER_TARGET + FILE_UNIX 常量仍指向 frida-* → meson 报
+# "Can't invoke target `frida-helper`: target not found"。这里全量替换文件名相关常量。
+build_py = CORE / "compat" / "build.py"
+s = build_py.read_text(encoding="utf-8")
+n = 0
+for old in ["frida-helper", "frida-agent", "frida-gadget", "frida-server"]:
+    n += s.count(old)
+    s = s.replace(old, "scllqk" + old[len("frida"):])
+build_py.write_text(s, encoding="utf-8")
+print(f"  [ok] compat/build.py 常量 sed x{n}")
+changed.append(("compat/build.py 常量", "subprojects/frida-core/compat/build.py", n))
 # 导出控制文件：frida-agent.{symbols,version,def,x86.symbols} / frida-gadget.* / frida-server.*
 # 源文件：src/linux/frida-helper-*.{vala,c,resources}；⚠️ frida-android.resources 引用
 # 未被 sed 匹配、绝不能改名（改了报反方向错误）。
+# ⚠️ 顺序：上面先把 meson 引用 + build.py 都 sed 成 scllqk-*，这里再按新引用改磁盘名，
+#    二者必须同步 —— 只改一边 configure 连环报 File does not exist / target not found。
 renames = []
 for base_dir, pat in [
     (CORE / "lib" / "agent", "frida-agent*"),
