@@ -37,11 +37,21 @@ python3 ../scripts/33-patch-quark-pool.py scllqk-server scllqk-agent.so scllqk-g
 echo "==> 5. 静态验证"
 FAIL=0
 # 5a. 特征串必须为 0
-for pat in 'gmain' 'gdbus' 'js-loop' 'main-loop' 'pool-frida' 'gum-%d' 'frida:rpc' 'Frida/' \
+# ⚠️ gmain/gdbus 必须词边界：裸 grep 会命中 gdbus_* 符号 / glib 路径子串（误报，
+#    实测产物内 gdbus 子串 58 处但独立串 0）。见 docs/06-pitfalls.md #16
+for pat in 'js-loop' 'main-loop' 'pool-frida' 'gum-%d' 'frida:rpc' 'Frida/' \
            'frida-error-quark' 'gum-error-quark' 'linjector-' 'pool-%s' '27042' '27052'; do
     n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null | grep -c -- "$pat" || true)
     if [ "$n" != "0" ]; then
         echo "  ✗ 残留 $pat = $n"
+        FAIL=1
+    fi
+done
+for pat in 'gmain' 'gdbus'; do
+    n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null \
+        | grep -cE "(^|[^A-Za-z0-9_])$pat([^A-Za-z0-9_]|$)" || true)
+    if [ "$n" != "0" ]; then
+        echo "  ✗ 残留 $pat（词边界）= $n"
         FAIL=1
     fi
 done
