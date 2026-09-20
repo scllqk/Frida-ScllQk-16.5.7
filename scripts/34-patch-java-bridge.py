@@ -25,7 +25,7 @@ TREE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
 if TREE is None:
     sys.exit("用法: python3 scripts/34-patch-java-bridge.py <frida-mod源码树>")
 
-BUILD = TREE / "src" / "frida-mod" / "build" if False else TREE / "build"
+BUILD = TREE / "build"
 
 # runtime bundle 的 node_modules 位置（主树 + arm 兼容包 = 两份）
 NM_GLOBS = [

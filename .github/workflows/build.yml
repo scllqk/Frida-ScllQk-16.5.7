@@ -1,0 +1,141 @@
+# ============================================================================
+# GitHub Actions 云端编译 —— ubuntu runner 原生编译（不用 Docker），
+# 产物（scllqk-server 等）以 artifact + Release 双通道分发。
+#
+# 手动触发: gh workflow run build.yml -R scllqk/Frida-ScllQk-16.5.7
+# 可选输入: target_host（默认 android-arm64，可 android-arm / android-x86_64）
+#
+# 全量编译约 60-90 分钟（4 核 runner）。
+# ============================================================================
+name: build-native
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_host:
+        description: 'Target architecture'
+        required: false
+        default: 'android-arm64'
+        type: choice
+        options:
+          - android-arm64
+          - android-arm
+          - android-x86_64
+      make_release:
+        description: 'Publish artifacts as a Release after build'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch frida 16.5.7 source
+        run: bash scripts/00-fetch-source.sh
+
+      - name: Run source mod + VERIFY
+        run: python3 scripts/10-source-mod.py src/frida-mod
+
+      - name: Rename meson refs
+        run: python3 scripts/15-rename-meson-refs.py src/frida-mod
+
+      - name: Install build deps (python3.11 + node20)
+        run: |
+          set -e
+          # ubuntu-22.04 runner 自带 python3.10 —— vendored meson 需要 3.11
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3.11 python3.11-dev build-essential bison flex \
+            autoconf automake libtool cmake gettext pkg-config
+          sudo update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 100
+          sudo update-alternatives --set python3 /usr/bin/python3.11
+          # Node 20（runner 自带 node18+ 亦可，这里固定 20 保一致）
+          curl -fsSL https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz | \
+            sudo tar -xJ -C /opt
+          echo "/opt/node-v20.18.0-linux-x64/bin" >> "$GITHUB_PATH"
+
+      - name: Install Android NDK r25c
+        run: |
+          set -e
+          wget -q https://dl.google.com/android/repository/android-ndk-r25c-linux.zip
+          unzip -q android-ndk-r25c-linux.zip -d "$HOME"
+          echo "ANDROID_NDK_ROOT=$HOME/android-ndk-r25c" >> "$GITHUB_ENV"
+
+      - name: Build (native)
+        run: bash scripts/20-build-native.sh "${{ inputs.target_host || 'android-arm64' }}"
+
+      - name: Java/ObjC layer feature cleanup + incremental rebuild
+        run: |
+          # 34 改 build 目录 node_modules（npm 拉取的 frida-java/objc-bridge），
+          # 删 runtime 中间产物强制重编 —— node_modules 不是 ninja 依赖
+          python3 scripts/34-patch-java-bridge.py src/frida-mod
+          cd src/frida-mod/build
+          make -j"$(nproc)"
+
+      - name: Postbuild patch chain + static verify
+        run: |
+          # 30 脚本内部 cd 到 out/ 相对路径运行补刀 —— 在树根执行即可
+          bash scripts/30-postbuild-patch.sh
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp out/scllqk-server dist/
+          cp out/scllqk-agent.so dist/
+          cp out/scllqk-gadget.so dist/
+          # 部署名副本：push 后直接可用的名字
+          cp out/scllqk-server dist/syshelperd
+          cp out/scllqk-agent.so dist/scllqk-agent-64.so
+          file dist/*
+          ls -la dist/
+          md5sum dist/* | tee dist/md5sums.txt
+
+      - name: Strip + recheck (server final binary)
+        run: |
+          # 部署版做 strip（-raw 内部符号清理后体积减半；strip 后必须重新静态验证）
+          mkdir -p dist-stripped
+          cp out/scllqk-server dist-stripped/syshelperd
+          file dist-stripped/syshelperd | grep -q ELF
+          NDK_TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK_TOOLCHAIN/llvm-strip" dist-stripped/syshelperd
+          ls -la dist-stripped/
+          # strip 后特征仍在清理状态（strip 不会引入新串，但确认无回归）
+          n=$(strings -a dist-stripped/syshelperd | grep -cE 'gum-js-loop|frida:rpc|Frida/|27042' || true)
+          echo "stripped 特征残留: $n（期望 0）"
+          [ "$n" = "0" ]
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: scllqk-frida-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
+          path: |
+            dist/
+            dist-stripped/
+          retention-days: 30
+
+      - name: Release
+        if: ${{ inputs.make_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: scllqk-16.5.7-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
+          name: ScllQk frida 16.5.7 (${{ inputs.target_host || 'android-arm64' }})
+          body: |
+            ScllQk 反检测定制版 frida 16.5.7（GitHub Actions 原生编译）
+
+            - `scllqk-server` / `syshelperd`：部署只需一个文件（helper 内嵌）
+            - 部署：`adb push syshelperd /data/local/tmp/syshelperd && chmod 755 && nohup ... -l 0.0.0.0:33333 &`
+            - 客户端版本必须匹配 16.5.7
+            - 验收：`scripts/40-verify-real-device.py`
+          files: |
+            dist/scllqk-server
+            dist/scllqk-agent.so
+            dist/scllqk-gadget.so
+            dist-stripped/syshelperd
+            dist/md5sums.txt
