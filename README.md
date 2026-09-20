@@ -52,7 +52,7 @@ docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清�
 | 层 | 改动 |
 |---|---|
 | 入口符号 | `frida_agent_main` → `scllqk_agent_main`（9+1 处，agent.vala 用 `[CCode(cname)]`） |
-| 线程名 | gum-js-loop/gmain/gdbus/pool-frida/pool-spawn/gum-%d 全清 → scllqk-worker 等 |
+| 线程名 | gum-js-loop/gmain/gdbus/pool-frida/pool-spawner/gum-%d 全清 → scllqk-worker 等 |
 | 端口 | 27042/27052 → 33333/33334 |
 | memfd | `memfd:scllqk-64.so`（-agent-64.so 后缀是特征，已去） |
 | HTTP | `Frida/` → `Scllqk/`、WebSocket `/ws` |

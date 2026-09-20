@@ -44,7 +44,7 @@
 | frida-gadget-tcp-%u / -unix | scllqk-tcp-%u / scllqk-unix | gadget.vala:653/664 |
 | gmain / gdbus | scllq（产物级词边界） | GLib 库内串，源码改不到 |
 | pool-%s / pool-spawner | wrkr-%s / wrkr-spawner（产物级） | GLib 库内串 |
-| pool-frida 前缀 | g_set_prgname 两层 | frida-glue.c + gum.c:309 |
+| pool-frida 前缀 | g_set_prgname（16.5.7 仅 gum 层一处） | gum.c:309（frida-glue.c 无，VERIFY #4 兜底） |
 
 ⚠️ 模式级特征（`-js-loop`/`-main-loop`/`pool-`/`gum-%d`/`-agent-64.so`）本身就是检测点 ——
 光去掉 frida 字样不够，后缀也要清（用户硬性要求）。

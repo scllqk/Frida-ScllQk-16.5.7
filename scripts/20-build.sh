@@ -34,6 +34,16 @@ if [ "$SKIP_IMAGE" != 1 ] && ! docker image inspect "$IMAGE" >/dev/null 2>&1; th
     docker build --platform "$PLATFORM" -t "$IMAGE" docker/
 fi
 
+# toolchain 优先仓库内置 vendor 包（离线 3.1MB，避免容器内 deps.py 联网构建）——
+# 宿主侧解包到 src/frida-mod/deps/（docker run 挂载该目录，容器内可见）
+if [ ! -x src/frida-mod/deps/toolchain-linux-x86_64/bin/valac-0.58 ] \
+   && [ ! -f src/frida-mod/deps/toolchain-linux-x86_64.tar.xz ] \
+   && [ -f vendor/toolchain-linux-x86_64.tar.xz ]; then
+    echo "==> 解包 vendor/toolchain-linux-x86_64.tar.xz"
+    mkdir -p src/frida-mod/deps
+    tar -xJf vendor/toolchain-linux-x86_64.tar.xz -C src/frida-mod/deps
+fi
+
 echo "==> configure --build=linux-x86_64 --host=$TARGET_HOST"
 docker run --rm --platform "$PLATFORM" -e TARGET_HOST="$TARGET_HOST" \
     -v "$PWD/src/frida-mod":/workspace/frida "$IMAGE" bash -c '

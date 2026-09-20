@@ -75,10 +75,13 @@ gresource 资源名 `frida-agent-64.so` 改成 `scllqk-agent-64.so` 后，vala �
 meson compile 报 "Can't invoke target `frida-helper`: target not found"。
 手动改成 scllqk-*（约 20 处常量）。
 
-### 13. g_set_prgname 两层都要改
-GLib 线程池前缀 = `"pool-" + prgname`。frida-core `src/frida-glue.c` + gum 层
-`gum/gum.c:309` **两层**。漏 gum 层 = 真机线程名 `pool-frida` 残留（重灾区，
-静态扫描查不出来，只有真机 /proc/task/*/comm 能发现）。
+### 13. g_set_prgname：16.5.7 只有 gum 层一处（勿照抄旧笔记改两层）
+
+GLib 线程池前缀 = `"pool-" + prgname`。16.5.7 实测 `g_set_prgname ("frida")` 只在
+`gum/gum.c:309` 一处；`src/frida-glue.c` 全树 0 命中（旧笔记说"两层"对 16.5.7 是错的，
+grep 全树核实过）。漏 gum 层 = 真机线程名 `pool-frida` 残留（重灾区，静态扫描查不出来，
+只有真机 /proc/task/*/comm 能发现）—— 10-source-mod 的 VERIFY #4 已对该残留做硬检查，
+上游版本若漂移会直接 FAIL。
 
 ### 14. JS 层 esbuild 常量折叠
 `'frida:' + 'rpc'` 在 bundle 时被折叠回 `"frida:rpc"`。
@@ -116,7 +119,7 @@ runtime.bundle.p/out-qjs/*.js  out-v8/*.js  + gum*-runtime.h + runtime.bundle
 | gum-modify-thread-worker | frida-gum/gum/backend-linux/gumprocess-linux.c:1004 |
 | prgname gum 层 | frida-gum/gum/gum.c:309 |
 | frida-main-loop | frida-core/src/frida-glue.c:47 |
-| prgname core 层 | frida-core/src/frida-glue.c（g_set_prgname） |
+| prgname（16.5.7 仅 gum 层） | frida-gum/gum/gum.c:309（VERIFY #4 兜底） |
 | frida-eternal-agent | frida-core/lib/agent/agent.vala:346/542/650 |
 | frida-generate-certificate | frida-core/lib/base/p2p.vala:1090 |
 | server-main-loop (darwin) | frida-core/server/server.vala:180 |
