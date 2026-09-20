@@ -72,6 +72,26 @@ for f in (CORE / "src").rglob("*-host-session.vala"):
 sub(CORE / "lib" / "agent" / "agent-glue.c",
     "frida_agent_main (state->agent_parameters", "scllqk_agent_main (state->agent_parameters",
     label="agent-glue.c 调用点")
+# embed-agent.py / embed-helper.py：嵌入资源文件名 = resource-compiler 生成
+# blob 函数名（get_frida_agent_64_so_blob <- frida-agent-64.so）。文件名必须与
+# 调点（get_scllqk_agent_*）对齐，否则 vala 编译报 "The name `get_scllqk_agent_xxx_so_blob'
+# does not exist"（2026-09 CI 实测）。全平台统一改，函数名随之一致。
+for emb, pairs in [
+    (CORE / "src" / "embed-agent.py",
+     [('f"frida-agent-{arch}.dll"', 'f"scllqk-agent-{arch}.dll"'),
+      ('f"frida-agent-{missing_arch}.dll"', 'f"scllqk-agent-{missing_arch}.dll"'),
+      ('"frida-agent.dylib"', '"scllqk-agent.dylib"'),
+      ('f"frida-agent-{flavor}.so"', 'f"scllqk-agent-{flavor}.so"'),
+      ('"frida-agent.so"', '"scllqk-agent.so"')]),
+    (CORE / "src" / "embed-helper.py",
+     [('f"frida-helper-{arch}.exe"', 'f"scllqk-helper-{arch}.exe"'),
+      ('f"frida-helper-{missing_arch}.exe"', 'f"scllqk-helper-{missing_arch}.exe"'),
+      ('"frida-helper"', '"scllqk-helper"'),
+      ('f"frida-helper-64"', 'f"scllqk-helper-64"'),
+      ('f"frida-helper-32"', 'f"scllqk-helper-32"')]),
+]:
+    for old, new in pairs:
+        sub(emb, old, new, label=f"{emb.name} {old[:28]}")
 # valala 生成头的 include 同步（vala_header: frida-agent.h -> scllqk-agent.h 后，
 # 源码 include 不跟着改 = fatal error: 'frida-agent.h' file not found（2026-09 CI 实测）
 sub(CORE / "lib" / "agent" / "agent-glue.c", '#include "frida-agent.h"',
