@@ -190,18 +190,23 @@ rpc = CORE / "lib" / "base" / "rpc.vala"
 sub(rpc, '.add_string_value ("frida:rpc")',
     '.add_string_value ((string) GLib.Base64.decode ("ZnJpZGE6cnBj"))',
     label="rpc.vala 发送侧 Base64")
-sub(rpc, 'if (json.index_of ("\\"frida:rpc\\"") == -1)',
-    'if (json.index_of ("\\"frida:rpc\\"") == -1) // scllqk: 匹配串由 Base64 解码值决定，此处两侧一致',
-    count=1, label="rpc.vala 匹配点注释") if False else None
-# vala 匹配侧也换 Base64 形式，保持两侧一致
+# vala 匹配侧也换 Base64 形式，保持两侧一致（0 命中即退出，防路径漂移）
 s = rpc.read_text(encoding="utf-8")
-s = s.replace('if (json.index_of ("\\"frida:rpc\\"") == -1)',
-              'if (json.index_of ("\\"" + (string) GLib.Base64.decode ("ZnJpZGE6cnBj") + "\\"") == -1)')
-s = s.replace('if (type == null || type != "frida:rpc")',
-              'if (type == null || type != (string) GLib.Base64.decode ("ZnJpZGE6cnBj"))')
+rpc_pairs = [
+    ('if (json.index_of ("\\"frida:rpc\\"") == -1)',
+     'if (json.index_of ("\\"" + (string) GLib.Base64.decode ("ZnJpZGE6cnBj") + "\\"") == -1)'),
+    ('if (type == null || type != "frida:rpc")',
+     'if (type == null || type != (string) GLib.Base64.decode ("ZnJpZGE6cnBj"))'),
+]
+rpc_n = 0
+for rpc_old, rpc_new in rpc_pairs:
+    if rpc_old not in s:
+        sys.exit(f"[FAIL] rpc.vala 匹配侧 {rpc_old!r} 0 命中 —— 源码与 16.5.7 不符？")
+    s = s.replace(rpc_old, rpc_new)
+    rpc_n += 1
 rpc.write_text(s, encoding="utf-8")
-changed.append(("rpc.vala 匹配侧 Base64 化", "subprojects/frida-core/lib/base/rpc.vala", 2))
-print("  [ok] rpc.vala 匹配侧 Base64 化                        x2")
+changed.append(("rpc.vala 匹配侧 Base64 化", "subprojects/frida-core/lib/base/rpc.vala", rpc_n))
+print(f"  [ok] rpc.vala 匹配侧 Base64 化                        x{rpc_n}")
 # JS 层：worker.js x2 + message-dispatcher.js x4，用 join('') 防 esbuild 常量折叠
 for js, n_expect in [(GUM / "bindings" / "gumjs" / "runtime" / "worker.js", 2),
                      (GUM / "bindings" / "gumjs" / "runtime" / "message-dispatcher.js", 4)]:
@@ -375,9 +380,10 @@ for roots, patterns in checks:
     for pat in patterns:
         for root in roots:
             if root.startswith("../"):
-                scan_root = [TREE / root[3:]]
+                scan_root = [(CORE / root).resolve()]
             elif root in ("lib/agent", "src", "server", "lib/base/socket.vala",
-                          "lib/base/rpc.vala", "src/linux/linux-host-session.vala",
+                          "lib/base/rpc.vala", "src/frida-glue.c",
+                          "src/linux/linux-host-session.vala",
                           "lib/selinux/patch.c", "src/linux/linjector.vala",
                           "lib/pipe/pipe.vala"):
                 scan_root = [CORE / root]

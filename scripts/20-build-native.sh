@@ -62,7 +62,7 @@ echo "==> toolchain 就绪: $(ls deps/toolchain-linux-x86_64/bin/valac* 2>/dev/n
 # → frida releng/env_generic.py::detect_linker_flavor 只取首行 → LinkerDetectionError。
 # Docker 环境的 gcc 11.2 输出 "GNU ld..." 无此问题。patch 幂等，每次 configure 前保障。
 if grep -q 'collect2" in linker_version' releng/env_generic.py 2>/dev/null; then
-    echo "==> releng linke检测补丁已存在，跳过"
+    echo "==> releng linker 检测补丁已存在，跳过"
 else
     python3 - <<'PY'
 import pathlib
