@@ -34,6 +34,7 @@ node --version 2>/dev/null | grep -qE '^v(1[89]|[2-9][0-9])' || {
 }
 
 TREE=src/frida-mod
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"   # 仓库根（vendor/ 所在），绝对路径防 cd 漂移
 cd "$TREE"
 
 # ---------- toolchain ----------
@@ -41,9 +42,10 @@ cd "$TREE"
 #        → deps.py 本地构建（runner GCC 11.4 会触发 frida vendored deps.py 的
 #          LinkerDetectionError: unknown linker 'collect2 version 11.4.0'，不可靠）
 if [ ! -x deps/toolchain-linux-x86_64/bin/valac-0.58 ] && [ ! -f deps/toolchain-linux-x86_64.tar.xz ]; then
-    if [ -f ../../vendor/toolchain-linux-x86_64.tar.xz ]; then
+    if [ -f "$REPO_ROOT/vendor/toolchain-linux-x86_64.tar.xz" ]; then
         echo "==> 解包 vendor/toolchain-linux-x86_64.tar.xz"
-        tar -xJf ../../vendor/toolchain-linux-x86_64.tar.xz -C deps
+        mkdir -p deps
+        tar -xJf "$REPO_ROOT/vendor/toolchain-linux-x86_64.tar.xz" -C deps
     else
         echo "==> 本地构建 toolchain（约 2 分钟，GCC 11.4 环境可能报 LinkerDetectionError）"
         python3 releng/deps.py build --bundle=toolchain
