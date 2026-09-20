@@ -1,0 +1,11 @@
+# 构建产物 / 中间物
+out/
+src/
+build/
+*.zip
+*.tar.xz
+__pycache__/
+*.pyc
+.DS_Store
+*.bak
+*.bak[0-9]*

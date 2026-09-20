@@ -1,0 +1,31 @@
+#!/bin/bash
+# ============================================================================
+# GitHub Actions CI：验证仓库脚本完整性（不编译 frida —— 全量编译约 1 小时，
+# CI 只验证 mod 脚本在真实源码树上能跑通并自检通过）
+# ============================================================================
+name: verify-mod-script
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['scripts/**', 'docker/**']
+
+jobs:
+  source-mod:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch frida 16.5.7
+        run: bash scripts/00-fetch-source.sh
+
+      - name: Run source mod + VERIFY
+        run: python3 scripts/10-source-mod.py src/frida-mod
+
+      - name: Rename meson refs (dry-run check)
+        run: python3 scripts/15-rename-meson-refs.py src/frida-mod --dry-run
+
+      - name: Lint patch scripts
+        run: |
+          python3 -m py_compile scripts/*.py
+          bash -n scripts/*.sh

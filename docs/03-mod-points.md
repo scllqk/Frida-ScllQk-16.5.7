@@ -1,0 +1,97 @@
+# 魔改点清单 —— 按检测面（16.5.7 逐点定位）
+
+> 行号按 16.5.7 tag 实测（10-source-mod.py 自动应用并自检）。检测面对应
+> koohai 特征汇总 / 沐阳 31/32 / 30 号 44 点全维度汇总。
+
+## 检测面速查表
+
+| # | 检测面 | 检测方式 | 状态 |
+|---|---|---|---|
+| 1 | frida-server 进程名 | `ps -A` | 二进制改名 + exec -a（部署层） |
+| 2 | 27042/27043/27047 端口 | connect/proc/net/tcp | ✅ 源码改 33333/33334 + `-l` |
+| 3 | 线程名 gum-js-loop/gmain/gdbus/pool-* | /proc/task/*/comm | ✅ 源码 + 产物双层 |
+| 4 | 内存字符串 frida/gum- | maps + 段扫描 | ✅ 源码整树 + GType 随机化 |
+| 5 | agent .so 名 / memfd 名 | dl_iterate_phdr/maps | ✅ scllqk-\<arch\>.so |
+| 6 | frida:rpc 协议串 | 遍历端口发 D-Bus 查询 | ✅ Base64 + join 防折叠 |
+| 7 | abstract socket /frida- | /proc/net/unix | ✅ /scllq- 边界正则 |
+| 8 | D-Bus 地址 re.frida.server | 进程内 D-Bus | ✅ re.scllqk.server（接口名保留） |
+| 9 | HTTP User-Agent Frida/ | WebSocket 握手抓包 | ✅ Scllqk/ ×3 |
+| 10 | TracerPid 非零 | /proc/self/status | ❌ 官方未解决，行为层 |
+| 11 | Java 层特征 | 反射/ART | ✅ npm 包串全清（34 脚本） |
+| 12 | GType 类型名 | strings 扫 Frida[A-Z] | ✅ 等长随机化 |
+
+## 分层改动
+
+### 入口符号（9+1 处，漏任何一处 = undefined symbol）
+- server 侧 dlsym 查找 ×2（linux-host-session.vala:429 / agent-container.vala:31）
+- agent 侧导出 ×6（agent-glue.c:75 调用点 + .symbols/.version/.def + meson.build:29）
+- agent.vala `[CCode (cname = "scllqk_agent_main")]`（第 9+1 处，Vala 符号名由 namespace 生成，
+  不能改 namespace —— 会断内部类型引用）
+- ⚠️ 符号名不能二进制等长替换（DT_GNU_HASH 哈希表不重算，readelf 可见但 dlsym 永远失败）
+  —— 必须源码级。
+
+### 线程名（task comm 15 字符截断，注意长度）
+| 原名 | 改后 | 位置 |
+|---|---|---|
+| gum-js-loop | scllqk-worker | gumscriptscheduler.c:117 |
+| frida-main-loop | scllqk-main | frida-glue.c:47 |
+| frida-server-main-loop | scllqk-server | server.vala:180 (darwin) |
+| frida-helper-main-loop | scllqk-helper | frida-helper-service.vala:8 (darwin) |
+| frida-eternal-agent | scllqk-eternal-agent | agent.vala ×3 |
+| frida-generate-certificate | scllqk-generate-cert | p2p.vala:1090 |
+| gum-modify-thread-worker | scllqk-modify-thread-worker | gumprocess-linux.c:1004 |
+| gum-%d | vfs-%d | gummemoryvfs.c:121（格式串保 %d） |
+| frida-gadget-tcp-%u / -unix | scllqk-tcp-%u / scllqk-unix | gadget.vala:653/664 |
+| gmain / gdbus | scllq（产物级词边界） | GLib 库内串，源码改不到 |
+| pool-%s / pool-spawner | wrkr-%s / wrkr-spawner（产物级） | GLib 库内串 |
+| pool-frida 前缀 | g_set_prgname 两层 | frida-glue.c + gum.c:309 |
+
+⚠️ 模式级特征（`-js-loop`/`-main-loop`/`pool-`/`gum-%d`/`-agent-64.so`）本身就是检测点 ——
+光去掉 frida 字样不够，后缀也要清（用户硬性要求）。
+
+### memfd / agent 资源名
+- PathTemplate `frida-agent-<arch>.so` → `scllqk-<arch>.so`（-agent- 后缀是特征）
+- AgentResource ×2 + emulated 分支 name ×2 + compat/build.py:301/308（frida 前缀漏网点）
+- memfd_create SELinux label `frida_memfd` → `scllqk_memfd`（linjector.vala:281）
+- 结果：`memfd:scllqk-64.so`
+
+### SELinux（4 处必须同步，改一半 = spawn 崩）
+- patch.c 规则表 frida_file/frida_memfd 行 + frida_ensure_type ×2 + patch.c context 串
+- linjector.vala fsetfilecon + pipe.vala setfilecon
+
+### frida:rpc（vala 3 + JS 6）
+- vala：`(string) GLib.Base64.decode("ZnJpZGE6cnBj")`（strongR patch 1）
+- JS：`'frida:' + ['rpc',''].join('')` 防 esbuild 常量折叠
+- 位置：rpc.vala:20/73/102 + worker.js:31/53 + message-dispatcher.js:28/73/75/77
+
+### 端口（结构性特征，光改名没用）
+- DEFAULT_CONTROL_PORT 27042 → 33333；DEFAULT_CLUSTER_PORT 27052 → 33334
+- 部署再 `-l 0.0.0.0:33333`，避开 27042/27043/27047 三个常见扫点
+
+### Java/ObjC 层（npm 包，构建时打进 runtime）
+- FridaAnonymousClass/Protocol → ScllqkAnonymous*（ObjC 反射可见）
+- Memory.allocUtf8String('frida') → 'scllqk'（ART hook tag）
+- prefix: 'frida' → 'scllqk'（Java 缓存文件名）
+- rawFridaType → rawScllqkType
+- ⚠️ 改完必须删 runtime 中间产物（两份！见 docs/06-pitfalls.md #17）
+
+### GObject 类型名（patch_v2/v3，产物级）
+- 带点 Frida.[A-Z]* + 无点 FridaXXX + GumXXX → 等长随机（seed 20260807）
+- GDBusProxy 例外保留（GLib 公共类型，任何 GIO 程序都有）
+
+## 有意保留（wire 协议，改 = 崩）
+见 docs/05-wire-boundary.md。README 也要标注，避免下家误判为漏刀。
+
+## 已知静态残留（v5-final 审计，不影响功能）
+- `./subprojects/frida-core/...` 编译路径 ~45 处（gresource 拼接引用风险，保留）
+- `__w/frida` CI 路径少量（可改低优先）
+- gum_* C 符号（静态链接后已大部分 local 化；strip 的 -raw 产物无此问题）
+- FRIDA_\*/GUM_\* 枚举 nickname（客户端 0，可改但需单独 A/B，量大 ~500）
+
+## 强壳内容级扫描的极限（2026-08-16 恒丰/爱加密实测）
+
+v5 产物（memfd/线程名/端口/类型名全清）attach 恒丰依然 1s 必死 —— 排除 maps 定位后确认：
+**壳直接对 agent 映射做内容深度扫描**，scllqk-agent.so 内仍有 531 处 frida 串
+（FridaAgentXXX 类型名、wire 串 re.frida.\*/frida_promise_impl 等客户端依赖项），
+任一命中即杀。**结论：官方 frida 系对带内容扫描的强壳，静态去特征无解**
+（wire 串是客户端硬编码不能清）。此类目标走 Zygisk 注入路线（如 ZygiskFrida）。
