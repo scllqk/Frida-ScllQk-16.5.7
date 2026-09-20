@@ -27,7 +27,11 @@ if [ -z "${ANDROID_NDK_ROOT:-}" ] || [ ! -d "$ANDROID_NDK_ROOT" ]; then
     exit 1
 fi
 export ANDROID_NDK_ROOT
-export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+# ⚠️ 不要把 NDK 的 llvm/bin 加进 PATH！frida releng 检测 build machine 的
+#    C compiler/linker 时走 PATH，会命中 NDK 的 clang/ld.lld（CI 实测
+#    "C linker: ld.lld 14.0.7"）→ 与 SDK 预编译 native 库（GNU 布局）不一致，
+#    生成的 host 工具（frida-resource-compiler 等）运行时 segfault。
+#    NDK 只通过 ANDROID_NDK_ROOT 使用，build machine 用系统 gcc。
 
 node --version 2>/dev/null | grep -qE '^v(1[89]|[2-9][0-9])' || {
     echo "✗ 需要 Node.js >= 18"; exit 1;
