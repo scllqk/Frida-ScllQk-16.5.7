@@ -39,8 +39,9 @@ docker run --rm --platform "$PLATFORM" -v "$PWD/src/frida-mod":/workspace/frida 
     export ANDROID_NDK_ROOT=/opt/android-ndk-r25c
     cd /workspace/frida
     if [ ! -f build/build.ninja ]; then
-        # 本地构建 toolchain（build.frida.re 旧版本 bundle 已被官方清理 404）
-        if [ ! -f deps/toolchain-linux-x86_64.tar.xz ]; then
+        # toolchain：16.5.7 源码树自带 git 内提交的 deps/toolchain-linux-x86_64/，
+        # 仅当缺失时才本地构建（build.frida.re 旧 bundle 部分已 404）
+        if [ ! -x deps/toolchain-linux-x86_64/bin/valac-0.58 ] && [ ! -f deps/toolchain-linux-x86_64.tar.xz ]; then
             echo "==> 本地构建 toolchain（约 2 分钟）"
             python3 releng/deps.py build --bundle=toolchain
         fi

@@ -36,10 +36,14 @@ node --version 2>/dev/null | grep -qE '^v(1[89]|[2-9][0-9])' || {
 TREE=src/frida-mod
 cd "$TREE"
 
-# ---------- toolchain（build.frida.re 旧 bundle 已下线，本地构建） ----------
-if [ ! -f deps/toolchain-linux-x86_64.tar.xz ]; then
+# ---------- toolchain（16.5.7 源码树自带 git 内提交的 toolchain-linux-x86_64/，直接用） ----------
+if [ ! -x deps/toolchain-linux-x86_64/bin/valac-0.58 ] && [ ! -f deps/toolchain-linux-x86_64.tar.xz ]; then
+    # 树内没有打包 toolchain 才本地构建（build.frida.re 旧 bundle 部分已 404）
     echo "==> 本地构建 toolchain（约 2 分钟）"
     python3 releng/deps.py build --bundle=toolchain
+else
+    echo "==> toolchain 已就绪（源码树自带/本地构建产物）"
+    ls deps/toolchain-linux-x86_64/bin/valac-0.58 2>/dev/null || true
 fi
 
 # ---------- configure（幂等） ----------
