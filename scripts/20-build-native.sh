@@ -53,6 +53,26 @@ if [ ! -x deps/toolchain-linux-x86_64/bin/valac-0.58 ] && [ ! -f deps/toolchain-
 fi
 echo "==> toolchain 就绪: $(ls deps/toolchain-linux-x86_64/bin/valac* 2>/dev/null | head -1)"
 
+# ---------- runner GCC 11.4 兼容（releng 构建脚本层，不进产物） ----------
+# Ubuntu 22.04 runner 的 gcc 11.4：`gcc -Wl,--version` 首行输出 "collect2 version 11.4.0"
+# → frida releng/env_generic.py::detect_linker_flavor 只取首行 → LinkerDetectionError。
+# Docker 环境的 gcc 11.2 输出 "GNU ld..." 无此问题。patch 幂等，每次 configure 前保障。
+if grep -q 'collect2" in linker_version' releng/env_generic.py 2>/dev/null; then
+    echo "==> releng linke检测补丁已存在，跳过"
+else
+    python3 - <<'PY'
+import pathlib
+p = pathlib.Path("releng/env_generic.py")
+s = p.read_text(encoding="utf-8")
+old = 'if "GNU ld " in linker_version:'
+new = 'if "GNU ld " in linker_version or "collect2" in linker_version:'
+if old not in s:
+    raise SystemExit("releng/env_generic.py 结构变化，补丁需人工核对")
+p.write_text(s.replace(old, new), encoding="utf-8")
+print("==> releng linker 检测补丁已应用（collect2 视为 gnu-ld）")
+PY
+fi
+
 # ---------- configure（幂等） ----------
 if [ ! -f build/build.ninja ]; then
     echo "==> configure --build=linux-x86_64 --host=$TARGET_HOST"
