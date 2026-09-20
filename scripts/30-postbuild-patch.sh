@@ -26,13 +26,13 @@ ls -la "$OUT"
 
 cd "$OUT"
 echo "==> 2. patch_strings (gmain/gdbus/Frida/)"
-python3 ../../scripts/31-patch-strings.py scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/31-patch-strings.py scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 3. patch_v2 (JS 模块 ID + 带点 Frida.* 类型名随机化)"
-python3 ../../scripts/32-patch-v2.py scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/32-patch-v2.py scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 4. quark + pool + /frida- socket"
-python3 ../../scripts/33-patch-quark-pool.py scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/33-patch-quark-pool.py scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 5. 静态验证"
 FAIL=0

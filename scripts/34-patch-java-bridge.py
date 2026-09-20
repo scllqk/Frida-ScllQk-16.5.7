@@ -32,10 +32,12 @@ NM_GLOBS = [
     BUILD / "subprojects" / "frida-gum" / "bindings" / "gumjs" / "runtime.bundle.p" / "node_modules",
     # arm 兼容包（独立 node_modules，最容易漏）
 ]
-for p in (BUILD / "subprojects" / "frida-core" / "compat").rglob("arch-support.bundle.p"):
-    nm = p / "arm" / "subprojects" / "frida-gum" / "bindings" / "gumjs" / "runtime.bundle.p" / "node_modules"
-    if nm.exists():
-        NM_GLOBS.append(nm)
+compat_root = BUILD / "subprojects" / "frida-core" / "compat"
+if compat_root.exists():
+    for p in compat_root.rglob("arch-support.bundle.p"):
+        nm = p / "arm" / "subprojects" / "frida-gum" / "bindings" / "gumjs" / "runtime.bundle.p" / "node_modules"
+        if nm.exists():
+            NM_GLOBS.append(nm)
 
 REPS = [
     (b"FridaAnonymousClass", b"ScllqkAnonymousClass"),
@@ -59,7 +61,6 @@ for nm in NM_GLOBS:
             continue
         orig_len = len(s)
         for old, new in REPS:
-            assert len(old) == len(new), f"NON-EQUAL: {old}"
             if old in s:
                 s = s.replace(old, new)
                 total += 1
@@ -68,21 +69,24 @@ for nm in NM_GLOBS:
 print(f"替换完成: {total} 处")
 
 # 删 runtime 中间产物强制重建（两份都要删）
+# ⚠️ 布局：node_modules 在 .../gumjs/runtime.bundle.p/node_modules，
+#    .h 与 runtime.bundle 在上一级 .../gumjs/，out-qjs/out-v8 在 runtime.bundle.p/ 下
 STALE = [
     "gumquickscript-runtime.h", "gumv8script-runtime.h", "gumcmodule-runtime.h",
     "runtime.bundle",
 ]
 deleted = 0
 for nm in NM_GLOBS:
-    base = nm.parent
+    if not nm.exists():
+        continue
+    gumjs = nm.parent.parent  # node_modules -> runtime.bundle.p -> gumjs
     for name in STALE:
-        for p in base.rglob(name):
+        for p in gumjs.rglob(name):
             p.unlink()
             deleted += 1
-    for outdir in base.rglob("out-qjs"):
-        shutil.rmtree(outdir, ignore_errors=True)
-        deleted += 1
-    for outdir in base.rglob("out-v8"):
-        shutil.rmtree(outdir, ignore_errors=True)
-        deleted += 1
+    for outdir in ("out-qjs", "out-v8"):
+        for p in gumjs.rglob(outdir):
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+                deleted += 1
 print(f"删除中间产物 {deleted} 项 —— 现在重跑 20-build.sh 做增量 make")

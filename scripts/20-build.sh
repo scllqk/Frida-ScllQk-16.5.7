@@ -18,6 +18,7 @@ cd "$(dirname "$0")/.."
 
 IMAGE=frida-build-env
 PLATFORM=linux/amd64
+TARGET_HOST="${FRIDA_HOST:-android-arm64}"
 SKIP_IMAGE=0
 [ "${1:-}" = "--no-image" ] && SKIP_IMAGE=1
 
@@ -33,8 +34,9 @@ if [ "$SKIP_IMAGE" != 1 ] && ! docker image inspect "$IMAGE" >/dev/null 2>&1; th
     docker build --platform "$PLATFORM" -t "$IMAGE" docker/
 fi
 
-echo "==> configure --build=linux-x86_64 --host=android-arm64"
-docker run --rm --platform "$PLATFORM" -v "$PWD/src/frida-mod":/workspace/frida "$IMAGE" bash -c '
+echo "==> configure --build=linux-x86_64 --host=$TARGET_HOST"
+docker run --rm --platform "$PLATFORM" -e TARGET_HOST="$TARGET_HOST" \
+    -v "$PWD/src/frida-mod":/workspace/frida "$IMAGE" bash -c '
     set -e
     export ANDROID_NDK_ROOT=/opt/android-ndk-r25c
     cd /workspace/frida
@@ -45,7 +47,7 @@ docker run --rm --platform "$PLATFORM" -v "$PWD/src/frida-mod":/workspace/frida 
             echo "==> 本地构建 toolchain（约 2 分钟）"
             python3 releng/deps.py build --bundle=toolchain
         fi
-        ./configure --build=linux-x86_64 --host=android-arm64
+        ./configure --build=linux-x86_64 --host="$TARGET_HOST"
     else
         echo "==> build/ 已配置，跳过 configure"
     fi

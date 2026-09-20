@@ -36,15 +36,20 @@ node --version 2>/dev/null | grep -qE '^v(1[89]|[2-9][0-9])' || {
 TREE=src/frida-mod
 cd "$TREE"
 
-# ---------- toolchain（16.5.7 源码树自带 git 内提交的 toolchain-linux-x86_64/，直接用） ----------
+# ---------- toolchain ----------
+# 优先级: 树内已有 → vendor/ 打包（git 内置，Mac 上从 2026-08 实测环境打出来的 3.1MB）
+#        → deps.py 本地构建（runner GCC 11.4 会触发 frida vendored deps.py 的
+#          LinkerDetectionError: unknown linker 'collect2 version 11.4.0'，不可靠）
 if [ ! -x deps/toolchain-linux-x86_64/bin/valac-0.58 ] && [ ! -f deps/toolchain-linux-x86_64.tar.xz ]; then
-    # 树内没有打包 toolchain 才本地构建（build.frida.re 旧 bundle 部分已 404）
-    echo "==> 本地构建 toolchain（约 2 分钟）"
-    python3 releng/deps.py build --bundle=toolchain
-else
-    echo "==> toolchain 已就绪（源码树自带/本地构建产物）"
-    ls deps/toolchain-linux-x86_64/bin/valac-0.58 2>/dev/null || true
+    if [ -f ../../vendor/toolchain-linux-x86_64.tar.xz ]; then
+        echo "==> 解包 vendor/toolchain-linux-x86_64.tar.xz"
+        tar -xJf ../../vendor/toolchain-linux-x86_64.tar.xz -C deps
+    else
+        echo "==> 本地构建 toolchain（约 2 分钟，GCC 11.4 环境可能报 LinkerDetectionError）"
+        python3 releng/deps.py build --bundle=toolchain
+    fi
 fi
+echo "==> toolchain 就绪: $(ls deps/toolchain-linux-x86_64/bin/valac* 2>/dev/null | head -1)"
 
 # ---------- configure（幂等） ----------
 if [ ! -f build/build.ninja ]; then
