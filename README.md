@@ -6,7 +6,8 @@ frida 16.5.7 反检测魔改编译工具链（ScllQk 定制版）。一条流水
 00-fetch-source → 10-source-mod → 20-build(docker) → 30-postbuild-patch → 40-verify-real-device
 ```
 
-2026-08 实测基线：静态 10 项 + 真机 6 项全过（spawn/attach/Native+Java hook/RPC/线程名/maps frida=0）。
+2026-09 实测基线：静态 10 项 + 真机 **8 项全过**（默认端口 / maps / task 线程名 / syscall / 动态 SVC / 内存扫描 / inline hook / **libart.so hook**(mem=disk 一致)）。
+配套自保脚本 `scripts/selfguard.py`（strstr/memmem 盲 + memcpy 伪装）压制 frida-java-bridge 固有行为痕迹，attach+Java 桥场景同样 8/8。
 
 ## 快速开始
 
@@ -42,7 +43,9 @@ scripts/
   32-patch-v2.py            JS 模块 ID + 带点/无点 GType 名随机化（seed 20260807）
   33-patch-quark-pool.py    GError quark + pool- 前缀 + /frida- socket 边界正则
   34-patch-java-bridge.py   Java/ObjC 层特征（npm 包）+ 删 runtime 中间产物强制重建
-  40-verify-real-device.py  真机 6 项验收（含期望值对照 + 坑位提示）
+  35-patch-symbols.py       static 函数名等长随机化（frida_*/gum_* ~400 处，dynsym 判定 + 残留硬检查）
+  40-verify-real-device.py  真机 8 项验收（含期望值对照 + 坑位提示）
+  selfguard.py              可选自保：strstr/memmem 盲 + memcpy 伪装（libart 读时还原磁盘字节）
 docker/Dockerfile           ubuntu22.04+python3.11+node20+NDK r25c（amd64 锁定）
 docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清单 / 混淆规则
 ```
@@ -60,6 +63,8 @@ docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清�
 | SELinux | frida_file/frida_memfd → scllqk_file/scllqk_memfd（规则表 4 处同步） |
 | Java 层 | FridaAnonymousClass/allocUtf8String('frida')/prefix:'frida' 全清 |
 | GType | 带点 Frida.* + 无点 FridaXXX/GumXXX + GLib-GIO 等长随机化（字母表排除 f/r/i/d/a） |
+| static 函数名 | frida_*/gum_* ~400 处等长随机化（35，dynsym 判定 + 残留候选硬检查） |
+| libart InlineHook | frida-java-bridge 固有行为（npm 依赖），产物侧不可改 → selfguard.py memcpy 伪装（读时还原磁盘 16 字节，实测 mem=disk） |
 
 **有意保留**（客户端 wire 协议依赖，改 = 枚举/注入崩，实测清单见 docs/05-wire-boundary.md）：
 `re.frida.*` 接口名、`frida_promise_impl` 等客户端同串、编译路径、`frida_file` 运行时 label。
