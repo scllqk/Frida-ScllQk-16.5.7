@@ -95,7 +95,24 @@
 - `./subprojects/frida-core/...` 编译路径 ~45 处（gresource 拼接引用风险，保留）
 - `__w/frida` CI 路径少量（可改低优先）
 - gum_* C 符号（静态链接后已大部分 local 化；strip 的 -raw 产物无此问题）
-- FRIDA_\*/GUM_\* 枚举 nickname（客户端 0，可改但需单独 A/B，量大 ~500）
+- FRIDA_\*/GUM_\* 枚举 nickname（**实测客户端 666+ 同串 = 共享 ABI，判死不可改**；
+  2026-09 深度盘点推翻早前"客户端 0"误判）
+
+## static 函数名等长随机化（35-patch-symbols.py，2026-09 深度盘点产出）
+
+整改后产物仍带 ~400 个 `frida_*`/`gum_*` **static 函数名**
+（frida_server_application_*/frida_control_service_*/frida_gadget_*/gum_arm64_writer_* 家族）——
+检测方整文件字节扫 "frida_" 字面同样会命中它们。判定（沿用 v6 翻案铁律）：
+**不在 dynsym + 客户端 0 同串 → 等长随机替换安全**；客户端同串/dynsym = 协议符号不动。
+
+- 实测：server 236(+frida_server_main 1) / agent 81 / gadget 83 全等长随机
+  （字母表 qzxvjwkhmbp + seed 20260807，下划线保留，数字→随机字母）
+- 真机 A/B：spawn/attach/Java hook/RPC pong/maps/线程/fd/unix 全过（verify6 8 项）
+- 排查教训：**spawn 全挂 ≠ 补刀破坏**——先查设备 zygote 状态（反复注入会搞崩 zygote，
+  重启兜底；本次 35 后 spawn 超时实为 zygote 问题，重启后 35 版全链通过）
+- 残留判死类（客户端同串铁律）：FRIDA_*/GUM_* 枚举名 226 处、re.frida.*、
+  frida:rpc 协议串、错误消息、post_rpc_message/_onRpcMessage、GTK-Doc 原型
+  (gum_access_type_to_string 等)、gum 头文件路径、frida_context != null、0.9.27-frida
 
 ## 强壳内容级扫描的极限（2026-08-16 恒丰/爱加密实测）
 

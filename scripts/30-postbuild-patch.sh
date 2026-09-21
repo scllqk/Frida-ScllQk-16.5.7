@@ -34,6 +34,11 @@ python3 ../scripts/32-patch-v2.py scllqk-server scllqk-agent.so scllqk-gadget.so
 echo "==> 4. quark + pool + /frida- socket"
 python3 ../scripts/33-patch-quark-pool.py scllqk-server scllqk-agent.so scllqk-gadget.so
 
+echo "==> 4.5 static 函数名等长随机(35, 2026-09 深度盘点)"
+# static 函数名(^(frida|gum)_) 等长随机: 不在 dynsym + 客户端无同串 → 安全。
+# 判定铁律与不可改集合(客户端同串的 frida_*/gum_* 协议符号)见 docs/05。
+python3 ../scripts/35-patch-symbols.py scllqk-server scllqk-agent.so scllqk-gadget.so
+
 echo "==> 5. 静态验证"
 FAIL=0
 # 5a. 特征串必须为 0
