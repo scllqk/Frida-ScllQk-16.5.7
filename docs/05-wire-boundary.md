@@ -38,6 +38,19 @@ v4 曾怀疑带点号 `Frida.Agent` 类 GType 随机化导致 spawn 崩。
 结论：patch_v2 的带点号类型名随机化保留。教训：**新编译产物必须先单独 A/B
 再合链**，别把手机问题栽到 patch 上（判定顺序：tombstone → 基线 → 手机）。
 
+## ⚠️ Java 桥行为层边界：PrettyMethod（非字符串，2026-09 教案对照）
+
+`Java.use` 初始化时 frida-java-bridge 的 artController 会 `Interceptor.attach`
+`art::ArtMethod::PrettyMethod`（libart.so 入口字节被改写，映射转 rwxp）。
+**字符串魔改无法消除此痕迹**——检测方对 libart 做"磁盘 vs 内存前 16 字节"
+memcmp 即可命中（老牌检测点，demo: FridaNativeDetectLab 检测点 8）。
+
+对策分级：
+1. 常规目标：不处理（Java hook 必需；只有专门做 libart 完整性校验的 App 会命中）
+2. 强对抗目标：魔改 frida-java-bridge 不 hook PrettyMethod（代价：部分
+   `ObjC/Java 方法名解析` 降级)或运行时 fread/memcmp 伪造（行为层脚本）
+3. 已有实证：8T 上 libart maps 出现 rwxp 段属预期（Frida 注入后正常形态）
+
 ## 双检查法（判断产物字符串能否替换）
 
 1. **dynsym 检查**：`llvm-readelf --dyn-syms <产物> | grep <串>` —— 在 .dynsym 的绝不能改

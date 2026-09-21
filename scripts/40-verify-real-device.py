@@ -92,6 +92,8 @@ try {
     log(f"  期望: memfd:scllqk-64.so；整表 grep -ci frida = 0")
     log(f"  socket: adb shell 'cat /proc/net/unix | grep -E scllq|frida'")
     log(f"  期望: 全部 @/scllq-*，零 /frida-")
+    log(f"  fd:    adb shell 'su -c \\\"for f in /proc/{pid}/fd/*; do readlink \\\\$f; done | grep -iE frida|gum\\\"'")
+    log(f"  期望: 无输出（memfd 名已改 scllqk-64.so，socket 已改 /scllq-）")
     log(f"  存活:  adb shell 'ps -A | grep {pid}'（应为 com.android.settings S 状态）")
     log(f"  崩溃先查: adb shell 'su -c \"ls -t /data/tombstones/ | head -3\"'")
 
