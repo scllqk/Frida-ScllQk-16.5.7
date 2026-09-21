@@ -85,7 +85,9 @@ try {
 
     log(f"=== 保持会话 {HOLD_SECS}s，另开终端执行以下检查 ===")
     log(f"  线程名: adb shell 'su -c \"for t in /proc/{pid}/task/*/comm; do cat \\$t; done\"' | sort -u")
-    log(f"  期望: scllqk-worker/wrkr-scllqk/scllq 在；gmain/gdbus/gum-js-loop/pool-frida 无")
+    log(f"  期望: wrkr-scllqk/scllq 在；gmain/gdbus/gum-js-loop/pool-frida 无")
+    log(f"  (scllqk-worker 特殊: 本脚本内联 Java.use → JS 线程 attach 进 ART 后 comm 被")
+    log(f"   ART 改名 Thread-N,同一 tid 改名而非消失——见到 Thread-10 等属正常,不列必查)")
     log(f"  maps:  adb shell 'su -c \"grep -E scllqk|memfd /proc/{pid}/maps\"'")
     log(f"  期望: memfd:scllqk-64.so；整表 grep -ci frida = 0")
     log(f"  socket: adb shell 'cat /proc/net/unix | grep -E scllq|frida'")

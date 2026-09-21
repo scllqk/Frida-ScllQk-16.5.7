@@ -14,9 +14,9 @@ frida 16.5.7 反检测魔改编译工具链（ScllQk 定制版）。一条流水
 # 0. 依赖: docker（Apple Silicon 开 Rosetta）、python3、adb、conda env frida1657 客户端
 bash scripts/00-fetch-source.sh          # 拉 16.5.7 源码 + 复制魔改树（~1GB）
 python3 scripts/10-source-mod.py src/frida-mod   # 源码级魔改（带静态自检）
-bash scripts/20-build.sh                 # Docker 内 configure + make（首次 40-60 分钟）
-python3 scripts/34-patch-java-bridge.py src/frida-mod  # Java/ObjC npm 层清洗 + 删 runtime 中间产物
-bash scripts/20-build.sh --no-image      # 增量 make（34 删了 ninja 不依赖的产物，必须重编）
+bash scripts/20-build.sh                 # Docker 内 configure + make + 34 清洗 + 增量重编
+                                        # （34 Java/ObjC npm 层清洗内置，容器内执行；
+                                        #   Docker 路径下宿主跑 34 会撞 build 树 root 权限）
 bash scripts/30-postbuild-patch.sh       # 产物补刀链 + 静态验证 → out/
 
 # 部署 + 真机验收
@@ -59,7 +59,7 @@ docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清�
 | frida:rpc | vala Base64 藏串 + JS join 防 esbuild 折叠 |
 | SELinux | frida_file/frida_memfd → scllqk_file/scllqk_memfd（规则表 4 处同步） |
 | Java 层 | FridaAnonymousClass/allocUtf8String('frida')/prefix:'frida' 全清 |
-| GType | 带点 Frida.* + 无点 FridaXXX/GumXXX 等长随机化（字母表排除 f/r/i/d/a） |
+| GType | 带点 Frida.* + 无点 FridaXXX/GumXXX + GLib-GIO 等长随机化（字母表排除 f/r/i/d/a） |
 
 **有意保留**（客户端 wire 协议依赖，改 = 枚举/注入崩，实测清单见 docs/05-wire-boundary.md）：
 `re.frida.*` 接口名、`frida_promise_impl` 等客户端同串、编译路径、`frida_file` 运行时 label。

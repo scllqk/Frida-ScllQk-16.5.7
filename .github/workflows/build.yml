@@ -5,7 +5,8 @@
 # 手动触发: gh workflow run build.yml -R scllqk/Frida-ScllQk-16.5.7
 # 可选输入: target_host（默认 android-arm64，可 android-arm / android-x86_64）
 #
-# 全量编译约 60-90 分钟（4 核 runner）。
+# 全量编译实测约 7 分钟（4 核 runner；vendor toolchain 跳过 deps 构建，
+# GitHub 内网 clone ~70s）。产物经 30 静态验证后已在链接期 stripped。
 # ============================================================================
 name: build-native
 
@@ -90,26 +91,11 @@ jobs:
           cp out/scllqk-server dist/
           cp out/scllqk-agent.so dist/
           cp out/scllqk-gadget.so dist/
-          # 部署名副本：push 后直接可用的名字
-          cp out/scllqk-server dist/syshelperd
-          cp out/scllqk-agent.so dist/scllqk-agent-64.so
+          # 注意: 不预制 syshelperd 双名副本 —— 部署时设备端改名即可
+          # (adb push out/scllqk-server /data/local/tmp/syshelperd)
           file dist/*
           ls -la dist/
           md5sum dist/* | tee dist/md5sums.txt
-
-      - name: Strip + recheck (server final binary)
-        run: |
-          # 部署版做 strip（-raw 内部符号清理后体积减半；strip 后必须重新静态验证）
-          mkdir -p dist-stripped
-          cp out/scllqk-server dist-stripped/syshelperd
-          file dist-stripped/syshelperd | grep -q ELF
-          NDK_TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          "$NDK_TOOLCHAIN/llvm-strip" dist-stripped/syshelperd
-          ls -la dist-stripped/
-          # strip 后特征仍在清理状态（strip 不会引入新串，但确认无回归）
-          n=$(strings -a dist-stripped/syshelperd | grep -cE 'gum-js-loop|frida:rpc|Frida/|27042' || true)
-          echo "stripped 特征残留: $n（期望 0）"
-          [ "$n" = "0" ]
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -117,7 +103,6 @@ jobs:
           name: scllqk-frida-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
           path: |
             dist/
-            dist-stripped/
           retention-days: 30
 
       - name: Release
@@ -129,13 +114,13 @@ jobs:
           body: |
             ScllQk 反检测定制版 frida 16.5.7（GitHub Actions 原生编译）
 
-            - `scllqk-server` / `syshelperd`：部署只需一个文件（helper 内嵌）
-            - 部署：`adb push syshelperd /data/local/tmp/syshelperd && chmod 755 && nohup ... -l 0.0.0.0:33333 &`
+            - `scllqk-server`：部署只需一个文件（helper 内嵌），设备端改名
+              `syshelperd` 防 /proc/pid/comm 特征
+            - 部署：`adb push scllqk-server /data/local/tmp/syshelperd && chmod 755 && nohup ... -l 0.0.0.0:33333 &`
             - 客户端版本必须匹配 16.5.7
             - 验收：`scripts/40-verify-real-device.py`
           files: |
             dist/scllqk-server
             dist/scllqk-agent.so
             dist/scllqk-gadget.so
-            dist-stripped/syshelperd
             dist/md5sums.txt

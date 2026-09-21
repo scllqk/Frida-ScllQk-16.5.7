@@ -18,7 +18,7 @@
 | 9 | HTTP User-Agent Frida/ | WebSocket 握手抓包 | ✅ Scllqk/ ×3 |
 | 10 | TracerPid 非零 | /proc/self/status | ❌ 官方未解决，行为层 |
 | 11 | Java 层特征 | 反射/ART | ✅ npm 包串全清（34 脚本） |
-| 12 | GType 类型名 | strings 扫 Frida[A-Z] | ✅ 带点 Frida.* + 无点 FridaXXX/GumXXX 等长随机（32 扩展版） |
+| 12 | GType 类型名 | strings 扫 Frida[A-Z] | ✅ 带点 Frida.* + 无点 FridaXXX/GumXXX + GLib-GIO 等长随机（32 扩展版） |
 
 ## 分层改动
 
@@ -34,6 +34,11 @@
 | 原名 | 改后 | 位置 |
 |---|---|---|
 | gum-js-loop | scllqk-worker | gumscriptscheduler.c:117 |
+> **ART 改名陷阱（2026-09 实测）**：一旦脚本执行 `Java.performNow`/`Java.use`，
+> JS 调度线程 attach 进 ART 后 comm 被 ART 改写为 `Thread-N`（同一 tid，非线程退出；
+> 实测 tid 14128: `scllqk-worker` → `Thread-10`）。故带 Java hook 的验收场景下
+> **线程表里看不到 scllqk-worker 属正常**，JS runtime 存活由 RPC/Java hook 证明。
+> 这也意味着 Java hook 卸载前 comm 检测面会自动缩小一个特征（有利）。
 | frida-main-loop | scllqk-main | frida-glue.c:47 |
 | frida-server-main-loop | scllqk-server | server.vala:180 (darwin) |
 | frida-helper-main-loop | scllqk-helper | frida-helper-service.vala:8 (darwin) |
@@ -80,7 +85,8 @@
   → 等长随机（seed 20260807），32-patch-v2.py 三类正则统一处理
 - 无点号安全性历史实证：v3.4/v5 轮 bisect_rnd（仅无点号随机化）真机全功能过 ✅；
   v5 全量崩真凶是 `frida:.`（见 docs/05）——恢复实现，但 ⚠️ 新产物必须重新单 A/B
-- GDBusProxy/GLib-GIO 例外保留（GLib 公共类型，任何 GIO 程序都有）
+- GDBusProxy 例外保留（GLib 公共类型）；GLib-GIO（gio g_log domain，经典内存扫描
+  特征，2026-09 教案对照实测）已纳入精确随机 —— 真机 8 项全过 ✅
 
 ## 有意保留（wire 协议，改 = 崩）
 见 docs/05-wire-boundary.md。README 也要标注，避免下家误判为漏刀。

@@ -8,6 +8,9 @@
 #   3. configure 和 make 两次 docker exec 都 export ANDROID_NDK_ROOT
 #      （漏了 agent/gadget 编完后 arch-support.bundle 重跑 configure 才崩，NdkNotFoundError）
 #   4. 首次 make 40-60 分钟；增量几分钟
+#   5. 34(Java/ObjC npm 层清理)必须在容器内执行——宿主编译产物属 root,
+#      build 树 node_modules 宿主不可写(PermissionError)。本脚本已内置
+#      34 + 增量重编;如需跳过: FRIDA_SKIP_JAVA=1
 #
 # 用法: bash scripts/20-build.sh [--no-image]   # --no-image 跳过 docker build
 # 产物: src/frida-mod/build/subprojects/frida-core/{server/scllqk-server,
@@ -70,6 +73,25 @@ docker run --rm --platform "$PLATFORM" -v "$PWD/src/frida-mod":/workspace/frida 
     cd /workspace/frida/build
     make -j"$(nproc)"
 '
+
+if [ "${FRIDA_SKIP_JAVA:-0}" != "1" ]; then
+    echo "==> 34 Java/ObjC npm 层清理 + 增量重编（容器内执行，见铁律 #5）"
+    # 删 runtime 中间产物强制重编 —— node_modules 不是 ninja 依赖;
+    # 34 幂等,重复执行仅删产物触发重建
+    docker run --rm --platform "$PLATFORM" \
+        -v "$PWD":/repo \
+        -v "$PWD/src/frida-mod":/workspace/frida \
+        "$IMAGE" bash -c '
+            set -e
+            export ANDROID_NDK_ROOT=/opt/android-ndk-r25c
+            cd /workspace/frida
+            python3 /repo/scripts/34-patch-java-bridge.py /workspace/frida
+            cd build
+            make -j"$(nproc)"
+        '
+else
+    echo "==> FRIDA_SKIP_JAVA=1 跳过 34（Java 层特征将残留,须自行补跑 34）"
+fi
 
 echo "==> 产物清单"
 ls -la src/frida-mod/build/subprojects/frida-core/server/scllqk-server \

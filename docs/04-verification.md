@@ -25,7 +25,8 @@
 5. Java hook 真实拦截：Java.use("java.lang.System").currentTimeMillis（触发 12+ 次）
 6. 注入后检查：
    - 线程名：`cat /proc/<pid>/task/*/comm` 无 gum-js-loop/gmain/gdbus/pool-frida/frida；
-     期望 scllqk-worker/wrkr-scllqk/scllq（pool-4-thread-* 是 ART 自身线程池，勿误判）
+     期望 wrkr-scllqk/scllq（pool-4-thread-* 是 ART 自身线程池，勿误判；scllqk-worker 会在
+     Java hook 后因 ART attach 改名 Thread-N——同一 tid，属正常，见 docs/03 陷阱注）
    - maps：`grep -ci frida` = 0；期望 `memfd:scllqk-64.so`
    - /proc/net/unix：全部 @/scllq-*，零 /frida-
    - 进程存活 + RPC ping

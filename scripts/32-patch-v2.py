@@ -26,11 +26,14 @@ import sys
 
 # GObject 类型名正则：首字母大写（避免误伤 JS 全局 Frida._loadJava 等下划线属性）。
 # 无点正则要求 Frida/Gum 后紧跟大写字母 —— "Frida."（带点）/ "Frida_" / "Frida/"
-# / "frida:rpc" 均不匹配；GDBusProxy/GLib-GIO（GLib 公共类型）不匹配 Gum[A-Z]。
+# / "frida:rpc" 均不匹配；GDBusProxy 不匹配 Gum[A-Z]。
+# GLib-GIO：gio 库 g_log domain（经典内存扫描特征，与 gum-js-loop/frida:rpc/
+# LIBFRIDA 并列，2026-09 教案对照实测残留），纳入精确等长随机。
 TYPE_NAME_RES = [
     re.compile(rb"Frida\.[A-Z][A-Za-z0-9_]{1,40}"),  # 带点 Frida.*（vala 类 GType）
     re.compile(rb"Frida[A-Z][A-Za-z0-9_]{0,40}"),   # 无点 FridaXXX（C 侧 GType）
     re.compile(rb"Gum[A-Z][A-Za-z0-9_]{0,40}"),     # 无点 GumXXX
+    re.compile(rb"GLib-GIO"),                       # gio g_log domain（等长 8 随机）
 ]
 CHARSET = b"qzxvjwkhmbp"  # 排除 f/r/i/d/a
 
