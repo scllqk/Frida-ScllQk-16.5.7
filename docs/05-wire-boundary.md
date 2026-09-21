@@ -51,6 +51,36 @@ memcmp 即可命中（老牌检测点，demo: FridaNativeDetectLab 检测点 8�
    `ObjC/Java 方法名解析` 降级)或运行时 fread/memcmp 伪造（行为层脚本）
 3. 已有实证：8T 上 libart maps 出现 rwxp 段属预期（Frida 注入后正常形态）
 
+## ⚠️ frida:rpc 协议前缀：构建级定案（2026-09，不可改）
+
+四组合对照 + 构建级实验证明 `frida:rpc` 前缀**静态替换彻底无解**：
+
+| 组合 | 结果 |
+|---|---|
+| 旧 server + 旧客户端 | ✅ 全通（基线） |
+| 旧 server + 改后客户端（scllq:） | enumerate OK，attach 超时 |
+| 新构建 server（全 scllq:）+ 任意客户端 | enumerate 静默握手失败 |
+
+失败机制（三层）：
+1. 客户端 `_frida.abi3.so` 的 `frida:rpc` 明文全在 **JS 文本区**（可换）
+2. **server/agent C 层协议串是拆开字节构造**（无连续文本，grep 不到）——
+   对 server 做文本替换会**误伤 C 层连续字节**（含握手 magic），换来静态
+   `frida:=0` 的 server 直接失联（接受 TCP 但握手静默超时，两个客户端都连不上）
+3. agent runtime 的检查点可单独改（JS 文本），但 server C 透传客户端消息，
+   客户端发 frida:rpc → agent 不认 → attach 必断
+
+结论：
+- **frida:rpc 只出现在运行时 RPC 消息缓冲（rw-p 匿名段，瞬时）**，纯 hook
+  场景（无 rpc.exports 往返）实测 0 残留（demo 8/8 全过）
+- 静态层全树 0 明文（官方混淆 `"frida:"+["rpc",""].join()` 磁盘永远拆开）已到极限
+- **彻底隐藏 = 内核级 sanitize**（KPM：`after_access_remote_vm` 在检测方
+  pread /proc/self/mem 时动态抹特征字节，如教学包 kernel-hide.kpm），frida 侧无路
+
+教训：**改 build 脚本（generate-runtime.py）做字符串替换能产出静态全 0 的
+server，但"全 0"正是 C 层被误伤的信号**——替换前先确认目标串在文件内
+是否只有文本形态（grep -abo 命中处全部在 JS/rodata 文本区），C 层字节数组
+虽可被 sed 命中但替换即死。
+
 ## 双检查法（判断产物字符串能否替换）
 
 1. **dynsym 检查**：`llvm-readelf --dyn-syms <产物> | grep <串>` —— 在 .dynsym 的绝不能改
