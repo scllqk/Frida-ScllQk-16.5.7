@@ -103,7 +103,7 @@ jobs:
           name: scllqk-frida-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
           path: |
             dist/
-          retention-days: 30
+          retention-days: 1
 
       - name: Release
         if: ${{ inputs.make_release }}
