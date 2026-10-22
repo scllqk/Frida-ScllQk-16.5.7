@@ -647,7 +647,18 @@ GUM_THREADNAME_H = r'''/*
 #ifndef GUM_THREADNAME_H
 #define GUM_THREADNAME_H
 
-#include <glib.h>
+/*
+ * gum/gumdefs.h is where GUM_API and the gum base types live. It only needs
+ * glib.h plus the generated gumenumtypes.h, so this keeps the include chain
+ * short -- unlike gum/gumprocess.h, which additionally pulls in
+ * gum/gummemory.h and the whole glib container type surface.
+ *
+ * The public declaration lives in gum/gumprocess.h next to the other
+ * thread-related APIs; this header mirrors it for the implementation file.
+ * Keep the two in sync -- a mismatch shows up as a link-time type conflict,
+ * not a compile error.
+ */
+#include <gum/gumdefs.h>
 
 G_BEGIN_DECLS
 

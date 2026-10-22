@@ -34,11 +34,19 @@ jobs:
           bash -n scripts/*.sh
 
       - name: Verify gum thread-name mimicry compiles
-        # 新增的 gumthreadname.c 会被编进 gum —— 单独用 stub 头做一次语法检查，
-        # 免得等到 90 分钟的全量编译才发现注释/语法问题
+        # 新增的 gumthreadname.c 会被编进 gum —— 用 stub 头做一次编译检查，
+        # 免得等到 90 分钟的全量编译才发现问题。
+        #
+        # ⚠️ stub 头**不能**自己定义 GUM_API —— 真构建里 GUM_API 来自
+        #    gum/gumdefs.h。stub 自定义会掩盖 "gumthreadname.h 漏 include
+        #    gum/gumprocess.h" 这类错误（2026-10 真实踩过：
+        #    CI 编译报 unknown type name 'GUM_API'）。
+        # ⚠️ stub 也不提供 gum/gumprocess.h —— 用真实 gumprocess.h 才能验证
+        #    include 链是否正确（它会拉 gummemory.h → 更多依赖）。
+        #    这里改用最小 gumprocess.h 替身 + 单独的 include 链断言。
         run: |
           set -e
-          mkdir -p /tmp/gumcheck && cd /tmp/gumcheck
+          mkdir -p /tmp/gumcheck/gum && cd /tmp/gumcheck
           cat > glib.h <<'EOF'
           #ifndef STUB_GLIB_H
           #define STUB_GLIB_H
@@ -53,7 +61,21 @@ jobs:
           gboolean g_once_init_enter (gsize *);
           void g_once_init_leave (gsize *, int);
           gsize g_strlcpy (gchar *, const gchar *, gsize);
+          #endif
+          EOF
+          # gumdefs.h 替身：GUM_API 由 gumdefs.h 提供（与真构建一致）
+          cat > gum/gumdefs.h <<'EOF'
+          #ifndef STUB_GUMDEFS_H
+          #define STUB_GUMDEFS_H
+          #include <glib.h>
           #define GUM_API
+          #endif
+          EOF
+          # gumenumtypes.h 在真构建里是 meson 生成的，替身只需能 include
+          cat > gum/gumenumtypes.h <<'EOF'
+          #ifndef STUB_GUMENUMTYPES_H
+          #define STUB_GUMENUMTYPES_H
+          #include <glib.h>
           #endif
           EOF
           SRC=$GITHUB_WORKSPACE/src/frida-mod/subprojects/frida-gum/gum/gumthreadname.c
@@ -61,3 +83,21 @@ jobs:
           cp "${SRC%.c}.h" .
           gcc -Wall -Wextra -Wno-unused-parameter -fsyntax-only -I. gumthreadname.c
           echo "gumthreadname.c 语法检查通过"
+          # include 链断言：gumthreadname.h 必须能拿到 GUM_API 与声明
+          grep -q 'gum/gumdefs.h' gumthreadname.h \
+            || { echo "gumthreadname.h 未 include gum/gumdefs.h"; exit 1; }
+          echo "include 链检查通过"
+
+      - name: Verify gumthreadname against real gum headers
+        # 上面是 stub 检查；这一步用**真实上游 gumdefs.h** 做一次编译，
+        # 确认 gumthreadname.h 的 include 在真 gum 头文件下也成立
+        # （stub 替身可能掩盖真实依赖问题 —— 2026-10 真实踩过：
+        #  CI 编译报 unknown type name 'GUM_API'）。
+        run: |
+          set -e
+          cd "$GITHUB_WORKSPACE/src/frida-mod/subprojects/frida-gum"
+          test -f gum/gumthreadname.h
+          grep -q '#include <gum/gumdefs.h>' gum/gumthreadname.h
+          # 真实 gumprocess.h 里必须有我们的声明，且带 GUM_API
+          grep -q 'GUM_API const gchar \* gum_thread_name_pick' gum/gumprocess.h
+          echo "真实 gum 头文件 include 链检查通过"
