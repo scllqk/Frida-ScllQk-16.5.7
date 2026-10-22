@@ -32,8 +32,12 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ ! -f "$IDENTITY" ]; then
-    echo "✗ 缺少身份配置 $IDENTITY —— 先跑: python3 scripts/36-identity-config.py --out $IDENTITY"
+# 转成绝对路径 —— 下面会 cd 到 out/，相对路径会算错
+# （2026-10 CI 实踩：cd out/ 后 "../../build-identity.json" 越过了仓库根 → FileNotFoundError）
+IDENTITY_ABS="$(cd "$(dirname "$IDENTITY")" && pwd)/$(basename "$IDENTITY")"
+
+if [ ! -f "$IDENTITY_ABS" ]; then
+    echo "✗ 缺少身份配置 $IDENTITY_ABS —— 先跑: python3 scripts/36-identity-config.py --out $IDENTITY"
     exit 1
 fi
 
@@ -42,7 +46,7 @@ OUT=out
 mkdir -p "$OUT"
 
 echo "==> 0. 读取身份配置 $IDENTITY"
-python3 - "$IDENTITY" <<'PY'
+python3 - "$IDENTITY_ABS" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 print(f"  seed = {d['seed']}")
@@ -56,19 +60,19 @@ ls -la "$OUT"
 
 cd "$OUT"
 echo "==> 2. patch_strings (gmain/gdbus/HTTP 头)"
-python3 ../scripts/31-patch-strings.py --identity "../../$IDENTITY" scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/31-patch-strings.py --identity "$IDENTITY_ABS" scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 3. patch_v2 (JS 模块 ID + 带点 Frida.* 类型名随机化)"
-python3 ../scripts/32-patch-v2.py --identity "../../$IDENTITY" scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/32-patch-v2.py --identity "$IDENTITY_ABS" scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 4. quark + pool + /frida- socket"
-python3 ../scripts/33-patch-quark-pool.py --identity "../../$IDENTITY" scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/33-patch-quark-pool.py --identity "$IDENTITY_ABS" scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 4.5 static 函数名等长随机(35)"
 # static 函数名(^(frida|gum)_) 等长随机: 不在 dynsym + 客户端无同串 → 安全。
 # 判定铁律与不可改集合(客户端同串的 frida_*/gum_* 协议符号)见 docs/05。
 if [ -n "$CLIENT_LIB" ]; then
-    python3 ../scripts/35-patch-symbols.py --identity "../../$IDENTITY" --client "$CLIENT_LIB" \
+    python3 ../scripts/35-patch-symbols.py --identity "$IDENTITY_ABS" --client "$CLIENT_LIB" \
         scllqk-server scllqk-agent.so scllqk-gadget.so
 else
     echo "  [warn] 未提供客户端库（--client / FRIDA_CLIENT_LIB）—— 跳过 35（static 函数名保留）"
@@ -98,7 +102,7 @@ for pat in 'gmain' 'gdbus'; do
     fi
 done
 # 5b. 替换特征必须在（从 identity.json 读，不硬编码）
-python3 - "$IDENTITY" <<'PY' || FAIL=1
+python3 - "$IDENTITY_ABS" <<'PY' || FAIL=1
 import json, subprocess, sys
 d = json.load(open(sys.argv[1]))
 r = d["roots"]
