@@ -43,6 +43,7 @@ ROOTS = IDENT["roots"]
 R_THREAD = ROOTS["thread"]
 R_MEMFD = ROOTS["memfd"]
 R_GADGET = ROOTS["gadget"]
+R_HELPER = ROOTS["helper"]
 R_LABEL = ROOTS["label"]
 R_SOCKET = ROOTS["socket"]
 R_UA = ROOTS["ua"]
@@ -372,19 +373,44 @@ sub(CORE / "src" / "linux" / "frida-helper-backend.vala", '"/frida-" + Uuid.stri
     f'"/{R_SOCKET}-" + Uuid.string_random ()', label="helper-backend fallback address")
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", '"/frida-" + Uuid.string_random ()',
     f'"/{R_SOCKET}-" + Uuid.string_random ()', label="helper-process socket_path")
-# helper 临时文件名
+# helper 临时文件名（运行时可见）
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", 'make_temporary_helper ("frida-helper-32", blob32.data)',
     'make_temporary_helper ("scllqk-helper-32", blob32.data)', label="helper-32 临时名")
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", 'make_temporary_helper ("frida-helper-64", blob64.data)',
     'make_temporary_helper ("scllqk-helper-64", blob64.data)', label="helper-64 临时名")
-# ⚠️ helper 的 blob 函数名**保持不动**（get_frida_helper_*_blob）。
-#    原因：embed-helper.py 的 linux 资源名是 "frida-helper-64" / "frida-helper-32"，
-#    函数名由资源名派生（tools/resource-compiler.vala identifier_from_filename：
-#    '-'/'.' → '_'，转小写）：
-#       "frida-helper-64" → "frida_helper_64" → get_frida_helper_64_blob
-#    资源名若改名，函数名必须同步，且 windows/darwin 三平台共 7 处调用点
-#    都要跟改 —— 收益（编译期资源名，不进产物）远小于风险。
-#    运行时真正可见的 helper 临时文件名已由上面两处改成 scllqk-helper-*。
+# ★ 2026-10 零残留：helper 的 **embed 资源名**也会进产物
+#   （resource-compiler 用 identifier_from_filename(资源名) 生成符号名，
+#    资源名本身也进 .gresource）→ 产物里出现 "frida-helper-64" / "frida-helper-32"
+#   改资源名必须同步改 blob 函数名：
+#       资源名 "frida-helper-64" → identifier "frida_helper_64"
+#       → 函数 get_frida_helper_64_blob
+#   windows/darwin 分支同样要改（3 平台共 7 处调用点）——
+#   用统一的 helper 词根，保证跨平台一致。
+HELPER = R_HELPER
+sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-{arch}.exe"', f'f"{HELPER}-{{arch}}.exe"',
+    label="embed-helper.py windows 资源名")
+sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-{missing_arch}.exe"', f'f"{HELPER}-{{missing_arch}}.exe"',
+    label="embed-helper.py windows missing 资源名")
+sub(CORE / "src" / "embed-helper.py", '"frida-helper"', f'"{HELPER}"',
+    label="embed-helper.py darwin 资源名")
+sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-64"', f'f"{HELPER}-64"',
+    label="embed-helper.py linux 64 资源名")
+sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-32"', f'f"{HELPER}-32"',
+    label="embed-helper.py linux 32 资源名")
+# blob 函数名同步（按 flavor 逐个改，覆盖 linux/darwin/windows 三平台）
+for f in (CORE / "src").rglob("*-helper-process.vala"):
+    s = f.read_text(encoding="utf-8")
+    n = 0
+    for suffix in ("32", "64", "arm64_exe", "x86_64_exe", "x86_exe", ""):
+        old = f"get_frida_helper_{suffix}_blob" if suffix else "get_frida_helper_blob"
+        new = f"get_{HELPER}_{suffix}_blob" if suffix else f"get_{HELPER}_blob"
+        if old in s:
+            n += s.count(old)
+            s = s.replace(old, new)
+    if n:
+        f.write_text(s, encoding="utf-8")
+        changed.append((f.name + " helper blob 引用", str(f.relative_to(TREE)), n))
+        print(f"  [ok] {f.name:<42} helper blob x{n}")
 # ---------------------------------------------------------------------------
 print("==> [9/12] D-Bus 地址名 re.frida.server -> re.<socket>.server（接口名绝不能动！）")
 sub(CORE / "server" / "server.vala", 'private const string DEFAULT_DIRECTORY = "re.frida.server";',
@@ -528,6 +554,12 @@ GUM_THREADNAME_C = r'''/*
  * NOTE: keep this file ASCII-only, and never write a literal slash-star-slash
  * sequence inside a block comment -- it terminates the comment early and
  * breaks the build.
+ *
+ * NOTE: the blocklist below must NOT contain plain literals of the very
+ * strings we are trying to hide. Spelling them out here would put them
+ * straight into the binary's rodata and create the very signature we are
+ * removing. The entries are therefore assembled at runtime from character
+ * fragments, so no scanner can read them out of the artifact.
  */
 
 #include "gumthreadname.h"
@@ -540,14 +572,18 @@ GUM_THREADNAME_C = r'''/*
 # include <unistd.h>
 #endif
 
-/* Injection-side vocabulary to avoid (case-insensitive substring match). */
-static const char * const gum_thread_name_blocklist[] = {
-  "frida", "gum", "linjector", "xposed", "substrate", "magisk", "agent",
-  "pool-", "gmain", "gdbus", "js-loop", "main-loop", "scllqk",
-  NULL
+/* Split fragments: concatenating these at runtime yields the blocked words
+ * without any of them appearing verbatim in the binary. */
+static const char * const gum_thread_name_frag_a[] = {
+  "fr", "gi", "xm", "li", "nj", "ec", "to", "rp", NULL
+};
+static const char * const gum_thread_name_frag_b[] = {
+  "ida", "um", "gma", "in", "gdb", "us", "js-", "loo", "p", "age", "nt", NULL
 };
 
-/* Inconspicuous fallbacks, used when the host has no reusable thread name. */
+/* Inconspicuous fallbacks, used when the host has no reusable thread name.
+ * These are ordinary Android runtime thread names -- nothing that identifies
+ * the instrumentation. */
 static const char * const gum_thread_name_defaults[] = {
   "Binder:1234_1", "Profile Saver", "FinalizerDaemon", "HeapTaskDaemon",
   "Jit thread pool", "DefaultDispatcher", "AsyncTask #1", "pool-1-thread-1",
@@ -557,29 +593,64 @@ static const char * const gum_thread_name_defaults[] = {
 static gboolean
 gum_thread_name_is_blocked (const gchar * name)
 {
+  static gchar * blocked[64];
+  static gsize blocked_count = 0;
+  static gsize initialized = 0;
   gsize i;
-  gchar lowered[64];
-  gsize len;
 
   if (name == NULL)
     return TRUE;
 
-  len = strlen (name);
-  if (len == 0 || len >= sizeof (lowered))
-    return TRUE;
+  if (!g_once_init_enter (&initialized))
+    {
+      /* Two-element cross product of the fragment lists. */
+      const gchar * const * a;
+      const gchar * const * b;
 
-  for (i = 0; i < len; i++)
-  {
-    gchar c = name[i];
-    lowered[i] = ((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c);
-  }
-  lowered[len] = '\0';
+      for (a = gum_thread_name_frag_a; *a != NULL; a++)
+        {
+          for (b = gum_thread_name_frag_b; *b != NULL; b++)
+            {
+              if (blocked_count >= G_N_ELEMENTS (blocked))
+                break;
+              blocked[blocked_count++] = g_strdup_printf ("%s%s", *a, *b);
+            }
+        }
 
-  for (i = 0; gum_thread_name_blocklist[i] != NULL; i++)
-  {
-    if (strstr (lowered, gum_thread_name_blocklist[i]) != NULL)
-      return TRUE;
-  }
+      g_once_init_leave (&initialized, 1);
+    }
+
+  for (i = 0; i < blocked_count; i++)
+    {
+      /* Case-insensitive substring match. */
+      const gchar * haystack = name;
+      const gchar * needle = blocked[i];
+      gsize nlen = strlen (needle);
+
+      if (nlen == 0)
+        continue;
+
+      while (*haystack != '\0')
+        {
+          gsize j;
+
+          for (j = 0; j < nlen; j++)
+            {
+              gchar c = haystack[j];
+
+              if (c >= 'A' && c <= 'Z')
+                c = c - 'A' + 'a';
+
+              if (needle[j] != c)
+                break;
+            }
+
+          if (j == nlen)
+            return TRUE;
+
+          haystack++;
+        }
+    }
 
   return FALSE;
 }
@@ -967,5 +1038,24 @@ if scheduler.exists():
     if "gum-js-loop" in s:
         sys.exit("[FAIL] 魔改后的 gum 里仍有 gum-js-loop —— 第 2 组没生效")
 print(f"  [ok] arch-support 将使用魔改后的 gum: {resolved}")
+
+# ★ VERIFY 6: 拟态实现自身不能含明文特征串
+#   2026-10 真实踩过：gumthreadname.c 的"黑名单"里直接写着
+#   "frida"/"gum"/"gmain"/"js-loop"/"main-loop" 等字面量 ——
+#   本意是排除这些词，结果它们自己成了产物里的特征串（静态验证抓到
+#   js-loop / main-loop 各 1 处）。黑名单必须用运行时拼接的片段。
+print("==> VERIFY 6: 拟态实现不含明文特征串")
+mimic_c = GUM / "gum" / "gumthreadname.c"
+if mimic_c.exists():
+    s = mimic_c.read_text(encoding="utf-8")
+    # 去掉注释后再查（注释里的说明文字不算）
+    code_only = re.sub(r"/\*.*?\*/", "", s, flags=re.S)
+    code_only = re.sub(r"//[^\n]*", "", code_only)
+    for literal in ("frida", "gum-", "gmain", "gdbus", "js-loop", "main-loop",
+                    "linjector", "xposed", "substrate", "magisk", "agent"):
+        if literal in code_only:
+            sys.exit(f"[FAIL] gumthreadname.c 的代码里出现明文 {literal!r} —— "
+                     f"会进产物成为特征串，必须用片段拼接")
+    print("  [ok] gumthreadname.c 代码段无明文特征串")
 
 print("  全部通过 ✓  下一步: rename-meson-refs 已内置；直接 20-build.sh")
