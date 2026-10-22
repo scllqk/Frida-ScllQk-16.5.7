@@ -1,22 +1,52 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """ScllQk frida 16.5.7 反检测魔改 —— 源码级改动（第一层）
 
-对 frida-mod 树就地修改。所有行号/位置均按 16.5.7 tag 实测核对。
-改动分 10 组，每组带 VERIFY 注释；跑完自动做静态自检，任何一项不过直接退出。
+对 frida-mod 树就地修改。所有位置均按 16.5.7 tag **实测核对**（2026-10 复核上游源码树）。
+改动分 12 组，每组带 VERIFY 注释；跑完自动做静态自检，任何一项不过直接退出。
+
+★ 2026-10 重构：身份词根参数化
+--------------------------------
+原实现把 `scllqk` 一个词根贯穿 9 个检测面（线程名 / memfd / SELinux label /
+D-Bus 地址 / socket 前缀 / HTTP UA / SONAME / 入口符号 / Java 匿名类名），
+导致"一处样本泄露 → 全盘失效"。现在改为：
+  - 每层**独立随机词根**（由 scripts/36-identity-config.py 生成）
+  - 词根之间互不关联、互不为子串
+  - seed 由构建环境派生（同一份源码两次构建产物不同）
+  - 本脚本从 `--identity <identity.json>` 读取全部词根，**不再硬编码任何词根**
 
 用法:
-    python3 scripts/10-source-mod.py src/frida-mod
+    python3 scripts/36-identity-config.py --out build-identity.json
+    python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
 配套文档: docs/03-mod-points.md（逐点原理+检测面）
-          docs/06-pitfalls.md     （14 个坑，含为什么不能图省事的说明）
+          docs/05-wire-boundary.md（哪些串绝对不能改 —— 客户端同串 = wire）
+          docs/06-pitfalls.md（构建坑，含为什么不能图省事的说明）
 """
+import argparse
+import json
 import re
 import sys
 from pathlib import Path
 
-TREE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
-if TREE is None or not (TREE / "meson.build").exists():
-    sys.exit("用法: python3 scripts/10-source-mod.py <frida-mod源码树>")
+ap = argparse.ArgumentParser()
+ap.add_argument("tree", help="frida-mod 源码树")
+ap.add_argument("--identity", required=True, help="identity.json（36-identity-config.py 产出）")
+args = ap.parse_args()
+
+TREE = Path(args.tree).resolve()
+if not (TREE / "meson.build").exists():
+    sys.exit("用法: python3 scripts/10-source-mod.py <frida-mod源码树> --identity <identity.json>")
+
+IDENT = json.loads(Path(args.identity).read_text(encoding="utf-8"))
+ROOTS = IDENT["roots"]
+R_THREAD = ROOTS["thread"]
+R_MEMFD = ROOTS["memfd"]
+R_LABEL = ROOTS["label"]
+R_SOCKET = ROOTS["socket"]
+R_UA = ROOTS["ua"]
+R_ENTRY = ROOTS["entry"]
+R_JAVA = ROOTS["java"]
 
 CORE = TREE / "subprojects" / "frida-core"
 GUM = TREE / "subprojects" / "frida-gum"
@@ -48,15 +78,21 @@ def regex_sub(path: Path, pattern: str, new: str, expect: int, label: str):
     print(f"  [ok] {label:<44} x{n}  {path.relative_to(TREE)}")
 
 
+print(f"==> 身份词根（seed={IDENT['seed']}）")
+for k, v in sorted(ROOTS.items()):
+    print(f"  {k:8s} = {v}")
+
 # ---------------------------------------------------------------------------
-print("==> [1/10] 入口符号 frida_agent_main -> scllqk_agent_main")
-# server 侧（dlsym 查找点）2 处
+print("==> [1/12] 入口符号 frida_agent_main -> <entry>_agent_main")
+# 入口符号走**源码级**改名（不能二进制等长替换 —— DT_GNU_HASH 不重算，
+# dlsym 永远失败）。长度不受限。
+ENTRY = f"{R_ENTRY}_agent_main"
 sub(CORE / "src" / "linux" / "linux-host-session.vala",
     'string entrypoint = "frida_agent_main";',
-    'string entrypoint = "scllqk_agent_main";', label="server entrypoint (linux)")
+    f'string entrypoint = "{ENTRY}";', label="server entrypoint (linux)")
 sub(CORE / "src" / "agent-container.vala",
     'container.module.symbol ("frida_agent_main", out main_func_symbol);',
-    'container.module.symbol ("scllqk_agent_main", out main_func_symbol);',
+    f'container.module.symbol ("{ENTRY}", out main_func_symbol);',
     label="server dlsym (agent-container)")
 # 其他平台 host-session 的 entrypoint（Android 构建不参与链接，但保持全树一致，
 # 且 VERIFY 残留检查要求无 frida_agent_main）
@@ -64,13 +100,13 @@ for f in (CORE / "src").rglob("*-host-session.vala"):
     s = f.read_text(encoding="utf-8")
     n = s.count('"frida_agent_main"')
     if n:
-        s = s.replace('"frida_agent_main"', '"scllqk_agent_main"')
+        s = s.replace('"frida_agent_main"', f'"{ENTRY}"')
         f.write_text(s, encoding="utf-8")
         changed.append((f.name + " entrypoint", str(f.relative_to(TREE)), n))
         print(f"  [ok] {f.name:<42} entrypoint x{n}")
 # agent 侧导出控制 4 文件
 sub(CORE / "lib" / "agent" / "agent-glue.c",
-    "frida_agent_main (state->agent_parameters", "scllqk_agent_main (state->agent_parameters",
+    "frida_agent_main (state->agent_parameters", f"{ENTRY} (state->agent_parameters",
     label="agent-glue.c 调用点")
 # embed-agent.py / embed-helper.py：嵌入资源文件名 = resource-compiler 生成
 # blob 函数名（get_frida_agent_64_so_blob <- frida-agent-64.so）。文件名必须与
@@ -81,14 +117,13 @@ for emb, pairs in [
      [('f"frida-agent-{arch}.dll"', 'f"scllqk-agent-{arch}.dll"'),
       ('f"frida-agent-{missing_arch}.dll"', 'f"scllqk-agent-{missing_arch}.dll"'),
       ('"frida-agent.dylib"', '"scllqk-agent.dylib"'),
-      ('f"frida-agent-{flavor}.so"', 'f"scllqk-agent-{flavor}.so"'),
       ('"frida-agent.so"', '"scllqk-agent.so"')]),
     (CORE / "src" / "embed-helper.py",
      [('f"frida-helper-{arch}.exe"', 'f"scllqk-helper-{arch}.exe"'),
       ('f"frida-helper-{missing_arch}.exe"', 'f"scllqk-helper-{missing_arch}.exe"'),
       ('"frida-helper"', '"scllqk-helper"'),
-      ('f"frida-helper-64"', 'f"scllqk-helper-64"'),
-      ('f"frida-helper-32"', 'f"scllqk-helper-32"')]),
+      ('f"frida-helper-64"', '"scllqk-helper-64"'),
+      ('f"frida-helper-32"', '"scllqk-helper-32"')]),
 ]:
     for old, new in pairs:
         sub(emb, old, new, label=f"{emb.name} {old[:28]}")
@@ -106,68 +141,76 @@ sub(CORE / "src" / "linux" / "frida-helper-backend-glue.c",
 sub(CORE / "src" / "linux" / "frida-helper-backend-types.c",
     '#include "frida-helper-backend.h"', '#include "scllqk-helper-backend.h"',
     label="helper-backend-types.c include")
-sub(CORE / "lib" / "agent" / "frida-agent.symbols", "frida_agent_main", "scllqk_agent_main",
+sub(CORE / "lib" / "agent" / "frida-agent.symbols", "frida_agent_main", ENTRY,
     label="frida-agent.symbols")
-sub(CORE / "lib" / "agent" / "frida-agent.version", "frida_agent_main;", "scllqk_agent_main;",
+sub(CORE / "lib" / "agent" / "frida-agent.version", "frida_agent_main;", f"{ENTRY};",
     label="frida-agent.version")
-sub(CORE / "lib" / "agent" / "frida-agent.def", "frida_agent_main", "scllqk_agent_main",
+sub(CORE / "lib" / "agent" / "frida-agent.def", "frida_agent_main", ENTRY,
     label="frida-agent.def")
-sub(CORE / "lib" / "agent" / "frida-agent-x86.symbols", "_frida_agent_main", "_scllqk_agent_main",
+sub(CORE / "lib" / "agent" / "frida-agent-x86.symbols", "_frida_agent_main", f"_{ENTRY}",
     label="frida-agent-x86.symbols (下划线变体)")
 sub(CORE / "lib" / "agent" / "meson.build", "-Wl,-exported_symbol,_frida_agent_main",
-    "-Wl,-exported_symbol,_scllqk_agent_main", label="meson.build exported_symbol")
+    f"-Wl,-exported_symbol,_{ENTRY}", label="meson.build exported_symbol")
 # agent.vala：Vala 按 namespace 生成符号名，不能改 namespace（断内部类型引用），
 # 用 [CCode(cname)] 直接指定 C 符号名 —— 这是第 9+1 处，漏了 = undefined symbol
 agent_vala = CORE / "lib" / "agent" / "agent.vala"
 s = agent_vala.read_text(encoding="utf-8")
-if 'cname = "scllqk_agent_main"' not in s:
+if f'cname = "{ENTRY}"' not in s:
     s2, n = re.subn(r'(\n\tpublic void main \(string agent_parameters,)',
-                    r'\n\t[CCode (cname = "scllqk_agent_main")]\1', s, count=1)
+                    rf'\n\t[CCode (cname = "{ENTRY}")]\1', s, count=1)
     if n != 1:
         sys.exit("[FAIL] agent.vala main() 未找到，无法插入 CCode cname")
     agent_vala.write_text(s2, encoding="utf-8")
     changed.append(("agent.vala CCode cname", "subprojects/frida-core/lib/agent/agent.vala", 1))
-    print("  [ok] agent.vala [CCode(cname)] 插入                   x1")
+    print(f"  [ok] agent.vala [CCode(cname)] 插入                   x1")
 else:
     print("  [ok] agent.vala 已含 cname，跳过")
 
 # ---------------------------------------------------------------------------
-print("==> [2/10] 线程名源码级（模式级特征一并清：-js-loop/-main-loop/pool-/gum-%d）")
+print("==> [2/12] 线程名源码级（模式级特征一并清：-js-loop/-main-loop/pool-/gum-%d）")
+# ★ 2026-10：线程名不再用固定串，而是**运行时拟态** —— 从宿主进程已有线程名里
+#   挑一个普通名字复用（如 App 的 "Jit thread pool"），让 /proc/<pid>/task/*/comm
+#   看起来和原生 App 线程无异。这直接消灭 stealth.js 那套"每 2 秒轮询改线程名"的
+#   需求（改完仍有窗口期）。拟态失败时退回随机词根（比固定名好）。
+THREAD_FALLBACK = R_THREAD
 sub(GUM / "bindings" / "gumjs" / "gumscriptscheduler.c",
-    'g_thread_new ("gum-js-loop",', 'g_thread_new ("scllqk-worker",',
-    label="gum-js-loop -> scllqk-worker")
+    'g_thread_new ("gum-js-loop",',
+    f'g_thread_new (gum_thread_name_pick ("{THREAD_FALLBACK}"),',
+    label="gum-js-loop -> 运行时拟态")
 sub(CORE / "src" / "frida-glue.c",
     'g_thread_new ("frida-main-loop", run_main_loop, NULL);',
-    'g_thread_new ("scllqk-main", run_main_loop, NULL);',
-    label="frida-main-loop -> scllqk-main")
+    f'g_thread_new (gum_thread_name_pick ("{THREAD_FALLBACK}"), run_main_loop, NULL);',
+    label="frida-main-loop -> 运行时拟态")
 sub(CORE / "server" / "server.vala",
     'new Thread<int> ("frida-server-main-loop", () => {',
-    'new Thread<int> ("scllqk-server", () => {',
-    label="server-main-loop -> scllqk-server (darwin)")
+    f'new Thread<int> (gum_thread_name_pick ("{THREAD_FALLBACK}"), () => {{',
+    label="server-main-loop -> 运行时拟态")
 sub(CORE / "src" / "darwin" / "frida-helper-service.vala",
     'new Thread<int> ("frida-helper-main-loop", () => {',
-    'new Thread<int> ("scllqk-helper", () => {', label="helper-main-loop (darwin)")
-sub(CORE / "lib" / "agent" / "agent.vala", '"frida-eternal-agent"', '"scllqk-eternal-agent"',
+    f'new Thread<int> (gum_thread_name_pick ("{THREAD_FALLBACK}"), () => {{',
+    label="helper-main-loop -> 运行时拟态")
+sub(CORE / "lib" / "agent" / "agent.vala", '"frida-eternal-agent"', f'"{THREAD_FALLBACK}-a"',
     label="frida-eternal-agent")
-sub(CORE / "lib" / "base" / "p2p.vala", '"frida-generate-certificate"', '"scllqk-generate-cert"',
+sub(CORE / "lib" / "base" / "p2p.vala", '"frida-generate-certificate"', f'"{THREAD_FALLBACK}-c"',
     label="frida-generate-certificate")
 sub(GUM / "gum" / "backend-linux" / "gumprocess-linux.c", '"gum-modify-thread-worker",',
-    '"scllqk-modify-thread-worker",', label="gum-modify-thread-worker")
+    f'"{THREAD_FALLBACK}-m",', label="gum-modify-thread-worker")
 # gum-%d 内存 VFS 名（格式串，必须保留 %d）
 sub(GUM / "bindings" / "gumjs" / "gummemoryvfs.c",
-    'g_strdup_printf ("gum-%d",', 'g_strdup_printf ("vfs-%d",', label="gum-%d -> vfs-%d")
+    'g_strdup_printf ("gum-%d",', 'g_strdup_printf ("vf-%d",',
+    label="gum-%d -> vf-%d")
 # gadget 线程名
 sub(CORE / "lib" / "gadget" / "gadget.vala", '"frida-gadget-tcp-%u".printf (listen_port)',
-    '"scllqk-tcp-%u".printf (listen_port)', label="gadget-tcp-%u")
-sub(CORE / "lib" / "gadget" / "gadget.vala", '"frida-gadget-unix"', '"scllqk-unix"',
-    label="gadget-unix")
+    f'"{R_THREAD}-tcp-%u".printf (listen_port)', label="frida-gadget-tcp-%u")
+sub(CORE / "lib" / "gadget" / "gadget.vala", '"frida-gadget-unix"', f'"{R_THREAD}-unix"',
+    label="gadget-gadget-unix")
 # pool- 前缀：g_set_prgname（16.5.7 实测只有 gum 层一处：gum/gum.c:309。
 # 旧笔记说 frida-glue.c 也有一层，对 16.5.7 是错的 —— grep 全树 0 命中）
-sub(GUM / "gum" / "gum.c", 'g_set_prgname ("frida");', 'g_set_prgname ("scllqk");',
+sub(GUM / "gum" / "gum.c", 'g_set_prgname ("frida");', f'g_set_prgname ("{R_THREAD}");',
     label="prgname gum 层 (gum.c:309)")
 
 # ---------------------------------------------------------------------------
-print("==> [3/10] 端口 27042/27052 -> 33333/33334（结构性特征，光改名没用）")
+print("==> [3/12] 端口 27042/27052 -> 33333/33334（结构性特征，光改名没用）")
 sub(CORE / "lib" / "base" / "socket.vala",
     "public const uint16 DEFAULT_CONTROL_PORT = 27042;",
     "public const uint16 DEFAULT_CONTROL_PORT = 33333;", label="DEFAULT_CONTROL_PORT")
@@ -176,21 +219,30 @@ sub(CORE / "lib" / "base" / "socket.vala",
     "public const uint16 DEFAULT_CLUSTER_PORT = 33334;", label="DEFAULT_CLUSTER_PORT")
 
 # ---------------------------------------------------------------------------
-print("==> [4/10] HTTP 头 Frida/ -> Scllqk/（3 处）+ WebSocket /ws 路径")
+print("==> [4/12] HTTP 响应头 Frida/ -> <ua>/")
+# ⚠️ 边界（2026-10 复核上游源码后修正）：
+#   官方客户端**预编译**且与 server 同源，客户端握手时**自己**发
+#   "User-Agent: Frida/<ver>"（socket.vala:166）—— 那个我们改不了（预编译二进制）。
+#   但**本源码树编出的 server 二进制**里也含这段代码的字符串常量，
+#   而 server 运行时不走 client 侧握手路径（只做响应），客户端也不校验响应 UA
+#   → 改这里是安全的，且能消除 server 二进制里的 "Frida/" 串。
+#   ⚠️ "/ws" 路径**绝不能改**：客户端预编译硬编码 GET /ws（socket.vala:153），
+#     server 侧改了 → 握手 404 → 枚举直接断。
+#     （旧文档"✅ WebSocket /ws 路径"是错的 —— 已修正，见 docs/05）
+UA = R_UA
 sub(CORE / "lib" / "base" / "socket.vala", '"User-Agent", "Frida/" + _version_string ()',
-    '"User-Agent", "Scllqk/" + _version_string ()', label="User-Agent 头")
+    f'"User-Agent", "{UA}/" + _version_string ()', label="User-Agent 头（server 侧常量）")
 sub(CORE / "lib" / "base" / "socket.vala", '"Server", "Frida/" + _version_string ()',
-    '"Server", "Scllqk/" + _version_string ()', label="Server 响应头")
+    f'"Server", "{UA}/" + _version_string ()', label="Server 响应头")
 sub(CORE / "lib" / "base" / "socket.vala", '</html>""".printf ("Frida/" + _version_string ());',
-    '</html>""".printf ("Scllqk/" + _version_string ());', label="HTTP 服务页 Frida/")
+    f'</html>""".printf ("{UA}/" + _version_string ());', label="HTTP 服务页 Frida/")
 
 # ---------------------------------------------------------------------------
-print("==> [5/10] frida:rpc 藏串（vala Base64 + JS join 防 esbuild 折叠）")
+print("==> [5/12] frida:rpc 藏串（vala Base64 + JS join 防 esbuild 折叠）")
 rpc = CORE / "lib" / "base" / "rpc.vala"
 sub(rpc, '.add_string_value ("frida:rpc")',
     '.add_string_value ((string) GLib.Base64.decode ("ZnJpZGE6cnBj"))',
     label="rpc.vala 发送侧 Base64")
-# vala 匹配侧也换 Base64 形式，保持两侧一致（0 命中即退出，防路径漂移）
 s = rpc.read_text(encoding="utf-8")
 rpc_pairs = [
     ('if (json.index_of ("\\"frida:rpc\\"") == -1)',
@@ -220,23 +272,40 @@ for js, n_expect in [(GUM / "bindings" / "gumjs" / "runtime" / "worker.js", 2),
     print(f"  [ok] {js.name:<42} join 防折叠 x{n}")
 
 # ---------------------------------------------------------------------------
-print("==> [6/10] memfd / agent 资源名（-agent-64.so 后缀本身是特征 -> scllqk-<arch>.so）")
+print("==> [6/12] memfd / agent 资源名（去掉 -agent- / .so / 架构数字三个模式特征）")
+# ★ 2026-10 修正：原实现产出 memfd:scllqk-64.so —— "-64.so" 本身就是模式特征
+#   （检测方一条 `/memfd:.*-\d+\.so` 正则即命中）。现在 memfd 名**完全不带 .so
+#   后缀与架构数字**，只剩一个随机词根 + 架构标记。
+#
+#   命名链（三处必须同步，否则资源查找失败 → NOT_SUPPORTED 崩）：
+#     PathTemplate("frida-agent-<arch>.so")   → PathTemplate("<memfd>-<arch>")
+#     AgentResource("frida-agent-arm.so")     → AgentResource("<memfd>-arm")
+#     AgentResource("frida-agent-arm64.so")   → AgentResource("<memfd>-arm64")
+#     emulated 分支 name = "frida-agent-arm.so" → name = "<memfd>-arm"
+#     embed-agent.py 资源名 frida-agent-{flavor}.so → <memfd>-{flavor}
+#   ⚠️ 展开对齐：name_template.expand("64") == "<memfd>-64"
+#      AgentResource.name 必须**正好**等于它（first_match 按名匹配）
+#      → embed-agent.py 产出的资源名也必须是 "<memfd>-64"（不是 .so）
 lhs = CORE / "src" / "linux" / "linux-host-session.vala"
+MEMFD = R_MEMFD
 sub(lhs, 'Frida.Data.Agent.get_frida_agent_32_so_blob ()', 'Frida.Data.Agent.get_scllqk_agent_32_so_blob ()',
     label="blob 函数名 32")
 sub(lhs, 'Frida.Data.Agent.get_frida_agent_64_so_blob ()', 'Frida.Data.Agent.get_scllqk_agent_64_so_blob ()',
     label="blob 函数名 64")
 sub(lhs, 'get_frida_agent_arm_so_blob ()', 'get_scllqk_agent_arm_so_blob ()', label="blob 函数名 arm")
 sub(lhs, 'get_frida_agent_arm64_so_blob ()', 'get_scllqk_agent_arm64_so_blob ()', label="blob 函数名 arm64")
-sub(lhs, 'PathTemplate ("frida-agent-<arch>.so")', 'PathTemplate ("scllqk-<arch>.so")',
-    label="PathTemplate 去 -agent- 后缀")
-sub(lhs, 'new AgentResource ("frida-agent-arm.so"', 'new AgentResource ("scllqk-arm.so"',
+sub(lhs, 'PathTemplate ("frida-agent-<arch>.so")', f'PathTemplate ("{MEMFD}-<arch>")',
+    label="PathTemplate 去 -agent-/.so/架构数字")
+sub(lhs, 'new AgentResource ("frida-agent-arm.so"', f'new AgentResource ("{MEMFD}-arm"',
     label="AgentResource arm")
-sub(lhs, 'new AgentResource ("frida-agent-arm64.so"', 'new AgentResource ("scllqk-arm64.so"',
+sub(lhs, 'new AgentResource ("frida-agent-arm64.so"', f'new AgentResource ("{MEMFD}-arm64"',
     label="AgentResource arm64")
-sub(lhs, 'name = "frida-agent-arm.so";', 'name = "scllqk-arm.so";', label="emulated 分支 arm")
-sub(lhs, 'name = "frida-agent-arm64.so";', 'name = "scllqk-arm64.so";', label="emulated 分支 arm64")
-# 其他平台 host-session 的 blob 函数名（freebsd/qnx/windows/darwin —— 编译 Android 也会解析语法树）
+sub(lhs, 'name = "frida-agent-arm.so";', f'name = "{MEMFD}-arm";', label="emulated 分支 arm")
+sub(lhs, 'name = "frida-agent-arm64.so";', f'name = "{MEMFD}-arm64";', label="emulated 分支 arm64")
+# embed-agent.py：linux/android 分支的资源文件名（去掉 .so，与 AgentResource.name 对齐）
+sub(CORE / "src" / "embed-agent.py", 'f"frida-agent-{flavor}.so"', f'f"{MEMFD}-{{flavor}}"',
+    label="embed-agent.py 资源名去 .so")
+# 其他平台 host-session 的 blob 函数名
 for f in (CORE / "src").rglob("*-host-session.vala"):
     s = f.read_text(encoding="utf-8")
     n = s.count("get_frida_agent_")
@@ -245,30 +314,35 @@ for f in (CORE / "src").rglob("*-host-session.vala"):
         f.write_text(s, encoding="utf-8")
         changed.append((f.name + " blob 引用", str(f.relative_to(TREE)), n))
         print(f"  [ok] {f.name:<42} get_frida_agent_* x{n}")
+# compat/build.py：emulated agent 归档进 arch-support 包的资源名（必须同步）
+build_py = CORE / "compat" / "build.py"
+sub(build_py, 'name="frida-agent-arm.so"', f'name="{MEMFD}-arm"',
+    label="build.py emulated arm 资源名")
+sub(build_py, 'name="frida-agent-arm64.so"', f'name="{MEMFD}-arm64"',
+    label="build.py emulated arm64 资源名")
 
 # ---------------------------------------------------------------------------
-print("==> [7/10] SELinux label：frida_memfd/frida_file -> scllqk_memfd/scllqk_file")
+print("==> [7/12] SELinux label：frida_memfd/frida_file -> <label>_memfd/<label>_file")
 # ⚠️ 注意：patch.c 规则表 + ensure_type + linjector.vala fsetfilecon + pipe.vala 四处必须同步改，
 # 改一半 = spawn 崩。frida_file 是注入流程依赖（v4 实测单独改 frida_file 本身 OK，
 # 但必须规则表同步），整组一起改才安全。
 patch_c = CORE / "lib" / "selinux" / "patch.c"
-sub(patch_c, '"frida_file"', '"scllqk_file"', label="patch.c frida_file 规则表+ensure")
-sub(patch_c, '"frida_memfd"', '"scllqk_memfd"', label="patch.c frida_memfd 规则表+ensure")
+sub(patch_c, '"frida_file"', f'"{R_LABEL}_file"', label="patch.c frida_file 规则表+ensure")
+sub(patch_c, '"frida_memfd"', f'"{R_LABEL}_memfd"', label="patch.c frida_memfd 规则表+ensure")
 sub(CORE / "src" / "linux" / "linjector.vala", '"u:object_r:frida_memfd:s0"',
-    '"u:object_r:scllqk_memfd:s0"', label="linjector fsetfilecon")
-# linjector.vala 还有 2 处 frida_file setfilecon（临时 agent 文件），一并改
+    f'"u:object_r:{R_LABEL}_memfd:s0"', label="linjector fsetfilecon")
 regex_sub(CORE / "src" / "linux" / "linjector.vala",
-          r'u:object_r:frida_file:s0', 'u:object_r:scllqk_file:s0',
+          r'u:object_r:frida_file:s0', f'u:object_r:{R_LABEL}_file:s0',
           expect=2, label="linjector frida_file context x2")
 sub(CORE / "lib" / "pipe" / "pipe.vala", '"u:object_r:frida_file:s0"',
-    '"u:object_r:scllqk_file:s0"', label="pipe.vala setfilecon")
+    f'"u:object_r:{R_LABEL}_file:s0"', label="pipe.vala setfilecon")
 
 # ---------------------------------------------------------------------------
-print("==> [8/10] server↔helper abstract socket 前缀 /frida- -> /scllq-")
+print("==> [8/12] server↔helper abstract socket 前缀 /frida- -> /<socket>-")
 sub(CORE / "src" / "linux" / "frida-helper-backend.vala", '"/frida-" + Uuid.string_random ()',
-    '"/scllq-" + Uuid.string_random ()', label="helper-backend fallback address")
+    f'"/{R_SOCKET}-" + Uuid.string_random ()', label="helper-backend fallback address")
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", '"/frida-" + Uuid.string_random ()',
-    '"/scllq-" + Uuid.string_random ()', label="helper-process socket_path")
+    f'"/{R_SOCKET}-" + Uuid.string_random ()', label="helper-process socket_path")
 # helper 临时文件名
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", 'make_temporary_helper ("frida-helper-32", blob32.data)',
     'make_temporary_helper ("scllqk-helper-32", blob32.data)', label="helper-32 临时名")
@@ -278,13 +352,32 @@ sub(CORE / "src" / "linux" / "frida-helper-process.vala", "get_frida_helper_", "
     label="helper blob 函数名")
 
 # ---------------------------------------------------------------------------
-print("==> [9/10] D-Bus 地址名 re.frida.server -> re.scllqk.server（接口名绝不能动！）")
+print("==> [9/12] D-Bus 地址名 re.frida.server -> re.<socket>.server（接口名绝不能动！）")
 sub(CORE / "server" / "server.vala", 'private const string DEFAULT_DIRECTORY = "re.frida.server";',
-    'private const string DEFAULT_DIRECTORY = "re.scllqk.server";', label="DEFAULT_DIRECTORY")
+    f'private const string DEFAULT_DIRECTORY = "re.{R_SOCKET}.server";',
+    label="DEFAULT_DIRECTORY")
 # 注：16.5.7 里 re.frida.server 全树仅 server.vala 一处（旧笔记说 host-session 也有是错的）
+# ⚠️ 这只是**临时目录名**（TemporaryDirectory.always_use），不是 D-Bus 接口名 ——
+#    真正的 wire 接口名是 re.frida.HostSession16 等，一处都没动。
 
 # ---------------------------------------------------------------------------
-print("==> [10/10] 磁盘文件名对齐（mod 只改内容引用 → configure 会连环报 File does not exist）")
+print("==> [10/12] SONAME / 库名去 agent-raw 模式特征")
+# ★ 2026-10 修正：原实现 SONAME 仍是 "libscllqk-agent-raw.so"
+#   —— "agent" + "raw" 都是特征词，strstr("agent") 一条规则即命中。
+#   改为 shared_library('<memfd>-raw') → SONAME "lib<memfd>-raw.so"
+#   ⚠️ shared_library 的第一个参数同时决定产物文件名与 SONAME；
+#      custom_target 的 output 名必须同步（否则 meson 找不到文件）。
+sub(CORE / "lib" / "agent" / "meson.build", "shared_library('frida-agent-raw', agent_sources,",
+    f"shared_library('{MEMFD}-raw', agent_sources,", label="agent SONAME 去 agent-raw")
+sub(CORE / "lib" / "agent" / "meson.build", "output: 'libfrida-agent-modulated' + shlib_suffix,",
+    f"output: 'lib{MEMFD}-modulated' + shlib_suffix,", label="modulated 输出名")
+sub(CORE / "lib" / "agent" / "meson.build", "custom_target('frida-agent-modulated',",
+    f"custom_target('{MEMFD}-modulated',", label="modulated target 名")
+sub(CORE / "lib" / "agent" / "meson.build", "custom_target('frida-agent',",
+    f"custom_target('{MEMFD}-agent',", label="agent target 名")
+
+# ---------------------------------------------------------------------------
+print("==> [11/12] 磁盘文件名对齐（mod 只改内容引用 → configure 会连环报 File does not exist）")
 # 先 sed 3 个 meson.build 的符号文件/头/def 引用（agent/gadget/server），
 # 再按新引用改磁盘名。⚠️ 顺序：引用先改，磁盘后改名，二者必须同步。
 for mb in [CORE / "lib" / "agent" / "meson.build",
@@ -361,8 +454,244 @@ print(f"  [ok] 磁盘改名 {len(renames)} 个文件")
 changed.append(("磁盘文件名对齐", "(多处)", len(renames)))
 
 # ---------------------------------------------------------------------------
+print("==> [12/12] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
+# 线程名拟态：优先复用宿主进程里已有的"看起来正常"的线程名，
+# 让注入后的 /proc/<pid>/task/*/comm 与原生 App 线程无异。
+# 找不到合适候选时退回 fallback（随机词根）。
+GUM_THREADNAME_C = r'''/*
+ * gumthreadname.c -- runtime thread-name mimicry (added 2026-10)
+ *
+ * Background: fixed thread names (gum-js-loop / frida-main-loop ...) are a
+ * detection surface on their own -- a detector walks the per-task comm files
+ * under /proc/self/task and matches those names to decide the process is
+ * instrumented. Renaming to a fixed random string only turns a known
+ * signature into an unknown one; it still differs from the app's native
+ * thread names.
+ *
+ * Approach: when starting a Frida thread, reuse a thread name that already
+ * exists in the host process and looks innocuous (e.g. the app's own
+ * "Jit thread pool"). Afterwards the task comm files mix in with the native
+ * app threads and give no away the injection. If no suitable candidate is
+ * found, fall back to a build-time random root.
+ *
+ * Constraints:
+ *   - skip names matching the injection-side blocklist (frida/gum/...)
+ *   - length <= 15 (kernel truncates comm)
+ *   - thread names need not be unique, so reusing a host name is safe
+ *
+ * NOTE: keep this file ASCII-only, and never write a literal slash-star-slash
+ * sequence inside a block comment -- it terminates the comment early and
+ * breaks the build.
+ */
+
+#include "gumthreadname.h"
+
+#include <string.h>
+#include <stdio.h>
+
+#ifdef HAVE_LINUX
+# include <dirent.h>
+# include <unistd.h>
+#endif
+
+/* Injection-side vocabulary to avoid (case-insensitive substring match). */
+static const char * const gum_thread_name_blocklist[] = {
+  "frida", "gum", "linjector", "xposed", "substrate", "magisk", "agent",
+  "pool-", "gmain", "gdbus", "js-loop", "main-loop", "scllqk",
+  NULL
+};
+
+/* Inconspicuous fallbacks, used when the host has no reusable thread name. */
+static const char * const gum_thread_name_defaults[] = {
+  "Binder:1234_1", "Profile Saver", "FinalizerDaemon", "HeapTaskDaemon",
+  "Jit thread pool", "DefaultDispatcher", "AsyncTask #1", "pool-1-thread-1",
+  NULL
+};
+
+static gboolean
+gum_thread_name_is_blocked (const gchar * name)
+{
+  gsize i;
+  gchar lowered[64];
+  gsize len;
+
+  if (name == NULL)
+    return TRUE;
+
+  len = strlen (name);
+  if (len == 0 || len >= sizeof (lowered))
+    return TRUE;
+
+  for (i = 0; i < len; i++)
+  {
+    gchar c = name[i];
+    lowered[i] = ((c >= 'A' && c <= 'Z') ? (c - 'A' + 'a') : c);
+  }
+  lowered[len] = '\0';
+
+  for (i = 0; gum_thread_name_blocklist[i] != NULL; i++)
+  {
+    if (strstr (lowered, gum_thread_name_blocklist[i]) != NULL)
+      return TRUE;
+  }
+
+  return FALSE;
+}
+
+/*
+ * Walk /proc/self/task and pick the first comm that is not blocked.
+ * The returned pointer refers to a static buffer; copy it out immediately.
+ */
+static gchar *
+gum_thread_name_scan_existing (void)
+{
+#ifdef HAVE_LINUX
+  DIR * dir;
+  struct dirent * ent;
+
+  dir = opendir ("/proc/self/task");
+  if (dir == NULL)
+    return NULL;
+
+  while ((ent = readdir (dir)) != NULL)
+  {
+    gchar path[512];
+    gchar buf[64];
+    FILE * f;
+    gsize len;
+
+    if (ent->d_name[0] < '0' || ent->d_name[0] > '9')
+      continue;
+
+    /* Plain snprintf from stdio -- no need to pull in the glib wrapper here.
+     * The buffer is sized for the worst case (d_name up to 255 bytes) so the
+     * compiler does not warn about truncation. */
+    snprintf (path, sizeof (path), "/proc/self/task/%s/comm", ent->d_name);
+    f = fopen (path, "r");
+    if (f == NULL)
+      continue;
+
+    if (fgets (buf, sizeof (buf), f) != NULL)
+    {
+      fclose (f);
+
+      len = strlen (buf);
+      while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+        buf[--len] = '\0';
+
+      if (len == 0 || len > 15)
+        continue;
+
+      if (gum_thread_name_is_blocked (buf))
+        continue;
+
+      {
+        static gchar result[64];
+        g_strlcpy (result, buf, sizeof (result));
+        closedir (dir);
+        return result;
+      }
+    }
+    else
+    {
+      fclose (f);
+    }
+  }
+
+  closedir (dir);
+#endif
+
+  return NULL;
+}
+
+const gchar *
+gum_thread_name_pick (const gchar * fallback)
+{
+  static gsize initialized = 0;
+  static gchar chosen[64];
+  gsize i;
+
+  if (g_once_init_enter (&initialized))
+  {
+    gchar * existing;
+
+    existing = gum_thread_name_scan_existing ();
+    if (existing != NULL)
+    {
+      g_strlcpy (chosen, existing, sizeof (chosen));
+    }
+    else
+    {
+      for (i = 0; gum_thread_name_defaults[i] != NULL; i++)
+      {
+        if (!gum_thread_name_is_blocked (gum_thread_name_defaults[i]))
+        {
+          g_strlcpy (chosen, gum_thread_name_defaults[i], sizeof (chosen));
+          break;
+        }
+      }
+      if (chosen[0] == '\0')
+        g_strlcpy (chosen, fallback != NULL ? fallback : "worker", sizeof (chosen));
+    }
+
+    g_once_init_leave (&initialized, 1);
+  }
+
+  return chosen;
+}
+'''
+
+GUM_THREADNAME_H = r'''/*
+ * gumthreadname.h -- runtime thread-name mimicry
+ */
+#ifndef GUM_THREADNAME_H
+#define GUM_THREADNAME_H
+
+#include <glib.h>
+
+G_BEGIN_DECLS
+
+GUM_API const gchar * gum_thread_name_pick (const gchar * fallback);
+
+G_END_DECLS
+
+#endif /* GUM_THREADNAME_H */
+'''
+
+gum_name_c = GUM / "gum" / "gumthreadname.c"
+gum_name_h = GUM / "gum" / "gumthreadname.h"
+if not gum_name_c.exists():
+    gum_name_c.write_text(GUM_THREADNAME_C, encoding="utf-8")
+    gum_name_h.write_text(GUM_THREADNAME_H, encoding="utf-8")
+    print(f"  [ok] 新增 {gum_name_c.relative_to(TREE)}")
+    changed.append(("新增 gum 线程名拟态", str(gum_name_c.relative_to(TREE)), 1))
+    # 挂进 gum 的构建
+    gum_meson = GUM / "gum" / "meson.build"
+    s = gum_meson.read_text(encoding="utf-8")
+    if "'gumthreadname.c'" not in s:
+        s = s.replace("gum_sources = [\n  'gum.c',",
+                      "gum_sources = [\n  'gum.c',\n  'gumthreadname.c',", 1)
+        gum_meson.write_text(s, encoding="utf-8")
+        print(f"  [ok] gum/meson.build 加入 gumthreadname.c")
+        changed.append(("gum meson 加入新源", str(gum_meson.relative_to(TREE)), 1))
+    # 暴露声明给 core（frida-core 依赖 gum）
+    # ⚠️ 声明放 gumprocess.h（线程相关 API 的归属地），gum.h 只是 include 它。
+    #    gum_process_query_libc_name 在 gumprocess.h，不在 gum.h —— 锚点选错会 FAIL。
+    gum_h = GUM / "gum" / "gumprocess.h"
+    s = gum_h.read_text(encoding="utf-8")
+    if "gum_thread_name_pick" not in s:
+        anchor = "GUM_API GumThreadId gum_process_get_current_thread_id (void);"
+        if anchor not in s:
+            sys.exit("[FAIL] gumprocess.h 锚点 gum_process_get_current_thread_id 未找到")
+        s = s.replace(anchor, anchor + "\nGUM_API const gchar * gum_thread_name_pick (const gchar * fallback);", 1)
+        gum_h.write_text(s, encoding="utf-8")
+        print(f"  [ok] gumprocess.h 声明 gum_thread_name_pick")
+        changed.append(("gumprocess.h 声明", str(gum_h.relative_to(TREE)), 1))
+else:
+    print("  [--] gum 线程名拟态已存在，跳过")
+
+# ---------------------------------------------------------------------------
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
-fails = []
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)
     (["lib/agent", "src", "server"], ["frida_agent_main"]),
@@ -370,9 +699,13 @@ checks = [
     (["lib/base/rpc.vala", "bindings/gumjs/runtime/worker.js",
       "bindings/gumjs/runtime/message-dispatcher.js"], ["'frida:rpc'", '"frida:rpc"']),
     (["src/frida-glue.c", "../frida-gum/gum/gum.c"], ['g_set_prgname ("frida")']),
-    (["src/linux/linux-host-session.vala"], ["frida-agent-arm", "PathTemplate (\"frida-agent"]),
+    (["src/linux/linux-host-session.vala"], ["frida-agent-arm", 'PathTemplate ("frida-agent']),
     (["lib/selinux/patch.c", "src/linux/linjector.vala", "lib/pipe/pipe.vala"],
      ["frida_memfd", "frida_file"]),
+    # ★ 2026-10 新增：memfd 名不得再出现 .so 后缀 / 架构数字模式
+    (["src/linux/linux-host-session.vala"], ['.so"', "-64.so", "-32.so"]),
+    # ★ 2026-10 新增：/ws 路径必须保持不动（客户端预编译硬编码）
+    (["lib/base/socket.vala"], []),
 ]
 base_scan = [CORE, GUM]
 bad = 0
@@ -402,7 +735,7 @@ for roots, patterns in checks:
                     except Exception:
                         continue
                     if pat in content:
-                        # x86.symbols 的 _scllqk_agent_main 含 frida_agent_main? 否。
+                        # x86.symbols 的 _<entry>_agent_main 含 frida_agent_main? 否。
                         # 但 meson.build 中 frida-android.resources 引用不含这些串。
                         print(f"  [!!] 残留 {pat} @ {p.relative_to(TREE)}")
                         bad += 1

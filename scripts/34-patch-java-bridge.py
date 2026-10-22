@@ -13,17 +13,29 @@
   两份都要改+删！否则 server 内嵌 4 个 agent 变体新旧串并存。
   排查技巧：server 里新旧串并存 = 某个内嵌 agent 变体没重编。
 
-用法: python3 scripts/34-patch-java-bridge.py <frida-mod源码树>
+用法: python3 scripts/34-patch-java-bridge.py <frida-mod源码树> [--identity build-identity.json]
 时机: 编译完成一次后跑（node_modules 已拉取），然后删中间产物 + 增量 make
 """
+import argparse
+import json
 import re
 import shutil
 import sys
 from pathlib import Path
 
-TREE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
-if TREE is None:
-    sys.exit("用法: python3 scripts/34-patch-java-bridge.py <frida-mod源码树>")
+ap = argparse.ArgumentParser()
+ap.add_argument("tree", help="frida-mod 源码树")
+ap.add_argument("--identity", default=None, help="identity.json（提供 java 词根；缺省用固定 scllqk）")
+args = ap.parse_args()
+
+TREE = Path(args.tree).resolve()
+if not TREE.exists():
+    sys.exit("用法: python3 scripts/34-patch-java-bridge.py <frida-mod源码树> [--identity <identity.json>]")
+
+JAVA_ROOT = "scllqk"
+if args.identity:
+    _ident = json.loads(Path(args.identity).read_text(encoding="utf-8"))
+    JAVA_ROOT = _ident["roots"]["java"]
 
 BUILD = TREE / "build"
 
@@ -40,15 +52,14 @@ if compat_root.exists():
             NM_GLOBS.append(nm)
 
 REPS = [
-    (b"FridaAnonymousClass", b"ScllqkAnonymousClass"),
-    (b"FridaAnonymousProtocol", b"ScllqkAnonymousProtocol"),
-    (b"Memory.allocUtf8String('frida')", b"Memory.allocUtf8String('scllqk')"),
-    (b'Memory.allocUtf8String("frida")', b'Memory.allocUtf8String("scllqk")'),
-    (b"prefix: 'frida'", b"prefix: 'scllqk'"),
-    (b'prefix: "frida"', b'prefix: "scllqk"'),
-    (b"rawFridaType", b"rawScllqkType"),
+    (b"FridaAnonymousClass", f"{JAVA_ROOT}AnonymousClass".encode()),
+    (b"FridaAnonymousProtocol", f"{JAVA_ROOT}AnonymousProtocol".encode()),
+    (b"Memory.allocUtf8String('frida')", f"Memory.allocUtf8String('{JAVA_ROOT}')".encode()),
+    (b'Memory.allocUtf8String("frida")', f'Memory.allocUtf8String("{JAVA_ROOT}")'.encode()),
+    (b"prefix: 'frida'", f"prefix: '{JAVA_ROOT}'".encode()),
+    (b'prefix: "frida"', f'prefix: "{JAVA_ROOT}"'.encode()),
+    (b"rawFridaType", f"raw{JAVA_ROOT}Type".encode()),
 ]
-
 total = 0
 for nm in NM_GLOBS:
     if not nm.exists():

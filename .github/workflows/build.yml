@@ -4,9 +4,15 @@
 #
 # 手动触发: gh workflow run build.yml -R scllqk/Frida-ScllQk-16.5.7
 # 可选输入: target_host（默认 android-arm64，可 android-arm / android-x86_64）
+#           identity_seed（缺省 = 构建期随机派生；指定则可复现）
 #
 # 全量编译实测约 7 分钟（4 核 runner；vendor toolchain 跳过 deps 构建，
 # GitHub 内网 clone ~70s）。产物经 30 静态验证后已在链接期 stripped。
+#
+# ★ 2026-10：新增身份配置步骤（36-identity-config.py）——
+#   所有随机词根（memfd 名 / 线程名 / socket 前缀 / SELinux label / 种子）
+#   由该配置统一产出，源码魔改与产物补刀链共用同一份 → 全链路一致。
+#   seed 缺省为环境派生 → 每次构建产物不同（打断产物指纹可复现）。
 # ============================================================================
 name: build-native
 
@@ -22,6 +28,11 @@ on:
           - android-arm64
           - android-arm
           - android-x86_64
+      identity_seed:
+        description: 'Identity seed (empty = random per build, reproducible if set)'
+        required: false
+        default: ''
+        type: string
       make_release:
         description: 'Publish artifacts as a Release after build'
         required: false
@@ -41,8 +52,19 @@ jobs:
       - name: Fetch frida 16.5.7 source
         run: bash scripts/00-fetch-source.sh
 
+      - name: Generate identity config
+        run: |
+          set -e
+          # seed 缺省 = 环境派生（每次构建不同）；指定则可复现
+          if [ -n "${{ inputs.identity_seed }}" ]; then
+            python3 scripts/36-identity-config.py --out build-identity.json \
+              --seed "${{ inputs.identity_seed }}"
+          else
+            python3 scripts/36-identity-config.py --out build-identity.json
+          fi
+
       - name: Run source mod + VERIFY
-        run: python3 scripts/10-source-mod.py src/frida-mod
+        run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
       - name: Rename meson refs
         run: python3 scripts/15-rename-meson-refs.py src/frida-mod
@@ -59,7 +81,7 @@ jobs:
           sudo update-alternatives --set python3 /usr/bin/python3.11
           # Node 20（runner 自带 node18+ 亦可，这里固定 20 保一致）
           curl -fsSL https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz | \
-            sudo tar -xJ -C /opt
+            sudo tar -xJf - -C /opt
           echo "/opt/node-v20.18.0-linux-x64/bin" >> "$GITHUB_PATH"
 
       - name: Install Android NDK r25c
@@ -76,14 +98,14 @@ jobs:
         run: |
           # 34 改 build 目录 node_modules（npm 拉取的 frida-java/objc-bridge），
           # 删 runtime 中间产物强制重编 —— node_modules 不是 ninja 依赖
-          python3 scripts/34-patch-java-bridge.py src/frida-mod
+          python3 scripts/34-patch-java-bridge.py src/frida-mod --identity build-identity.json
           cd src/frida-mod/build
           make -j"$(nproc)"
 
       - name: Postbuild patch chain + static verify
         run: |
           # 30 脚本内部 cd 到 out/ 相对路径运行补刀 —— 在树根执行即可
-          bash scripts/30-postbuild-patch.sh
+          bash scripts/30-postbuild-patch.sh --identity build-identity.json
 
       - name: Collect artifacts
         run: |
@@ -91,6 +113,7 @@ jobs:
           cp out/scllqk-server dist/
           cp out/scllqk-agent.so dist/
           cp out/scllqk-gadget.so dist/
+          cp build-identity.json dist/
           # 注意: 不预制 syshelperd 双名副本 —— 部署时设备端改名即可
           # (adb push out/scllqk-server /data/local/tmp/syshelperd)
           file dist/*
@@ -119,8 +142,10 @@ jobs:
             - 部署：`adb push scllqk-server /data/local/tmp/syshelperd && chmod 755 && nohup ... -l 0.0.0.0:33333 &`
             - 客户端版本必须匹配 16.5.7
             - 验收：`scripts/40-verify-real-device.py`
+            - `build-identity.json`：本版身份词根与 seed（留档，便于复现/审计）
           files: |
             dist/scllqk-server
             dist/scllqk-agent.so
             dist/scllqk-gadget.so
+            dist/build-identity.json
             dist/md5sums.txt

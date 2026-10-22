@@ -19,8 +19,11 @@ jobs:
       - name: Fetch frida 16.5.7
         run: bash scripts/00-fetch-source.sh
 
+      - name: Generate identity config
+        run: python3 scripts/36-identity-config.py --out build-identity.json
+
       - name: Run source mod + VERIFY
-        run: python3 scripts/10-source-mod.py src/frida-mod
+        run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
       - name: Rename meson refs (dry-run check)
         run: python3 scripts/15-rename-meson-refs.py src/frida-mod --dry-run
@@ -29,3 +32,32 @@ jobs:
         run: |
           python3 -m py_compile scripts/*.py
           bash -n scripts/*.sh
+
+      - name: Verify gum thread-name mimicry compiles
+        # 新增的 gumthreadname.c 会被编进 gum —— 单独用 stub 头做一次语法检查，
+        # 免得等到 90 分钟的全量编译才发现注释/语法问题
+        run: |
+          set -e
+          mkdir -p /tmp/gumcheck && cd /tmp/gumcheck
+          cat > glib.h <<'EOF'
+          #ifndef STUB_GLIB_H
+          #define STUB_GLIB_H
+          #include <stddef.h>
+          typedef char gchar; typedef int gboolean;
+          typedef unsigned long gsize; typedef char GQuark;
+          #define G_BEGIN_DECLS
+          #define G_END_DECLS
+          #define TRUE 1
+          #define FALSE 0
+          #define NULL ((void*)0)
+          gboolean g_once_init_enter (gsize *);
+          void g_once_init_leave (gsize *, int);
+          gsize g_strlcpy (gchar *, const gchar *, gsize);
+          #define GUM_API
+          #endif
+          EOF
+          SRC=$GITHUB_WORKSPACE/src/frida-mod/subprojects/frida-gum/gum/gumthreadname.c
+          cp "$SRC" .
+          cp "${SRC%.c}.h" .
+          gcc -Wall -Wextra -Wno-unused-parameter -fsyntax-only -I. gumthreadname.c
+          echo "gumthreadname.c 语法检查通过"

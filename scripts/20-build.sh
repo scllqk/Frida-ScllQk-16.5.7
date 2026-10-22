@@ -85,7 +85,8 @@ if [ "${FRIDA_SKIP_JAVA:-0}" != "1" ]; then
             set -e
             export ANDROID_NDK_ROOT=/opt/android-ndk-r25c
             cd /workspace/frida
-            python3 /repo/scripts/34-patch-java-bridge.py /workspace/frida
+            python3 /repo/scripts/34-patch-java-bridge.py /workspace/frida \
+                --identity /repo/build-identity.json
             cd build
             make -j"$(nproc)"
         '

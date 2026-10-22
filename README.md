@@ -58,7 +58,7 @@ docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清�
 | 线程名 | gum-js-loop/gmain/gdbus/pool-frida/pool-spawner/gum-%d 全清 → scllqk-worker 等 |
 | 端口 | 27042/27052 → 33333/33334 |
 | memfd | `memfd:scllqk-64.so`（-agent-64.so 后缀是特征，已去） |
-| HTTP | `Frida/` → `Scllqk/`、WebSocket `/ws` |
+| HTTP | `Frida/` → 随机词根（server 侧 3 处）、WebSocket `/ws` **不改**（客户端预编译硬编码） |
 | frida:rpc | vala Base64 藏串 + JS join 防 esbuild 折叠 |
 | SELinux | frida_file/frida_memfd → scllqk_file/scllqk_memfd（规则表 4 处同步） |
 | Java 层 | FridaAnonymousClass/allocUtf8String('frida')/prefix:'frida' 全清 |

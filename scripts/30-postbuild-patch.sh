@@ -6,38 +6,73 @@
 #   31-patch-strings (gmain/gdbus/Frida/)
 #   → 32-patch-v2 (JS 模块 ID + 带点 Frida.* 类型名)
 #   → 33-patch-quark-pool (错误域 quark + pool- 前缀 + /frida- socket)
+#   → 35-patch-symbols (static 函数名等长随机化)
 #
 # ⚠️ 绝不能加的补刀项（实测单项即崩，见 docs/05-wire-boundary.md）:
 #   frida:. / frida-portal / frida-buffer / frida-ctrl / frida_file / 编译路径
+#   /ws （客户端预编译硬编码 GET /ws —— 改了握手 404，枚举直接断）
 #
-# 用法: bash scripts/30-postbuild-patch.sh
+# ★ 2026-10：所有随机目标词根来自 identity.json（36-identity-config.py），
+#   每层独立随机、构建期派生 seed → 产物不可复现，打断"抓一版反推全部"。
+#
+# 用法: bash scripts/30-postbuild-patch.sh [--identity build-identity.json]
+#                             [--client /path/to/_frida.abi3.so]
 # 产物: out/scllqk-server scllqk-agent.so scllqk-gadget.so
 # ============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+IDENTITY="build-identity.json"
+CLIENT_LIB="${FRIDA_CLIENT_LIB:-}"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --identity) IDENTITY="$2"; shift 2 ;;
+        --client) CLIENT_LIB="$2"; shift 2 ;;
+        *) echo "未知参数: $1"; exit 1 ;;
+    esac
+done
+
+if [ ! -f "$IDENTITY" ]; then
+    echo "✗ 缺少身份配置 $IDENTITY —— 先跑: python3 scripts/36-identity-config.py --out $IDENTITY"
+    exit 1
+fi
+
 B=src/frida-mod/build/subprojects/frida-core
 OUT=out
 mkdir -p "$OUT"
+
+echo "==> 0. 读取身份配置 $IDENTITY"
+python3 - "$IDENTITY" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"  seed = {d['seed']}")
+for k, v in sorted(d["roots"].items()):
+    print(f"  {k:8s} = {v}")
+PY
 
 echo "==> 1. 拷贝基线产物"
 cp "$B/server/scllqk-server" "$B/lib/agent/scllqk-agent.so" "$B/lib/gadget/scllqk-gadget.so" "$OUT/"
 ls -la "$OUT"
 
 cd "$OUT"
-echo "==> 2. patch_strings (gmain/gdbus/Frida/)"
-python3 ../scripts/31-patch-strings.py scllqk-server scllqk-agent.so scllqk-gadget.so
+echo "==> 2. patch_strings (gmain/gdbus/HTTP 头)"
+python3 ../scripts/31-patch-strings.py --identity "../../$IDENTITY" scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 3. patch_v2 (JS 模块 ID + 带点 Frida.* 类型名随机化)"
-python3 ../scripts/32-patch-v2.py scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/32-patch-v2.py --identity "../../$IDENTITY" scllqk-server scllqk-agent.so scllqk-gadget.so
 
 echo "==> 4. quark + pool + /frida- socket"
-python3 ../scripts/33-patch-quark-pool.py scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 ../scripts/33-patch-quark-pool.py --identity "../../$IDENTITY" scllqk-server scllqk-agent.so scllqk-gadget.so
 
-echo "==> 4.5 static 函数名等长随机(35, 2026-09 深度盘点)"
+echo "==> 4.5 static 函数名等长随机(35)"
 # static 函数名(^(frida|gum)_) 等长随机: 不在 dynsym + 客户端无同串 → 安全。
 # 判定铁律与不可改集合(客户端同串的 frida_*/gum_* 协议符号)见 docs/05。
-python3 ../scripts/35-patch-symbols.py scllqk-server scllqk-agent.so scllqk-gadget.so
+if [ -n "$CLIENT_LIB" ]; then
+    python3 ../scripts/35-patch-symbols.py --identity "../../$IDENTITY" --client "$CLIENT_LIB" \
+        scllqk-server scllqk-agent.so scllqk-gadget.so
+else
+    echo "  [warn] 未提供客户端库（--client / FRIDA_CLIENT_LIB）—— 跳过 35（static 函数名保留）"
+fi
 
 echo "==> 5. 静态验证"
 FAIL=0
@@ -46,7 +81,8 @@ FAIL=0
 #    实测产物内 gdbus 子串 58 处但独立串 0）。见 docs/06-pitfalls.md #16
 for pat in 'js-loop' 'main-loop' 'pool-frida' 'gum-%d' 'frida:rpc' 'Frida/' \
            'Frida[A-Z]' 'Gum[A-Z]' 'GLib-GIO' \
-           'frida-error-quark' 'gum-error-quark' 'linjector-' 'pool-%s' '27042' '27052'; do
+           'frida-error-quark' 'gum-error-quark' 'linjector-' 'pool-%s' '27042' '27052' \
+           'frida-agent' 'agent-raw'; do
     n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null | grep -c -- "$pat" || true)
     if [ "$n" != "0" ]; then
         echo "  ✗ 残留 $pat = $n"
@@ -61,14 +97,30 @@ for pat in 'gmain' 'gdbus'; do
         FAIL=1
     fi
 done
-# 5b. 替换特征必须在
-for pat in 'scllqk_memfd' 're.scllqk.server' 'scllqk-agent' 'Scllqk/' 'wrkr-' '33333'; do
-    n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null | grep -c -- "$pat" || true)
-    if [ "$n" = "0" ]; then
-        echo "  ✗ 缺失 $pat（应为正）"
-        FAIL=1
-    fi
-done
+# 5b. 替换特征必须在（从 identity.json 读，不硬编码）
+python3 - "$IDENTITY" <<'PY' || FAIL=1
+import json, subprocess, sys
+d = json.load(open(sys.argv[1]))
+r = d["roots"]
+checks = [
+    ("memfd 名", r["memfd"]),
+    ("selinux label", r["label"] + "_memfd"),
+    ("socket 前缀", "/" + r["socket"] + "-"),
+    ("D-Bus 目录", "re." + r["socket"] + ".server"),
+    ("HTTP 头", d["artifact_reps"]["Frida/"]),
+    ("端口", "33333"),
+]
+files = ["scllqk-server", "scllqk-agent.so", "scllqk-gadget.so"]
+blob = subprocess.run(["strings", "-a"] + files, capture_output=True, text=True).stdout
+fail = False
+for name, needle in checks:
+    if needle not in blob:
+        print(f"  ✗ 缺失 {name}: {needle}")
+        fail = True
+    else:
+        print(f"  ✓ {name}: {needle}")
+sys.exit(1 if fail else 0)
+PY
 # 5c. ELF 完整性（file 不报错）
 for f in scllqk-server scllqk-agent.so scllqk-gadget.so; do
     file "$f" | grep -q ELF || { echo "  ✗ $f 非 ELF"; FAIL=1; }
