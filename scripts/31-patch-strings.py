@@ -26,10 +26,12 @@ ROOTS = IDENT["roots"]
 REPS = IDENT["artifact_reps"]
 
 # (old, new, 是否词边界)  全部等长
+# ⚠️ new 为空串 = 该项已在**源码级**处理（10-source-mod.py 第 4 组），
+#    产物级无需再替换 —— 但仍要断言"原串在产物里确实为 0"（零残留校验）。
 PAIRS = [
     (b"gmain", ROOTS["gmain"].encode(), True),   # GLib main loop 线程名
     (b"gdbus", ROOTS["gdbus"].encode(), True),   # GLib gio worker 线程名
-    (b"Frida/", REPS["Frida/"].encode(), False),  # HTTP 头（6=6，含斜杠）
+    (b"Frida/", REPS["Frida/"].encode() if REPS.get("Frida/") else b"", False),
 ]
 
 
@@ -37,6 +39,15 @@ def patch(path):
     data = open(path, "rb").read()
     orig_len = len(data)
     for old, new, word_boundary in PAIRS:
+        if not new:
+            # 源码级已处理：断言原串在产物里为 0（零残留）
+            n = data.count(old)
+            if n:
+                raise SystemExit(
+                    f"[FAIL] {path}: 源码级应已消除 {old.decode()}，但产物里还有 {n} 处"
+                    f" —— 10-source-mod.py 第 4 组没覆盖到")
+            print(f"  {old.decode():10s} -> (源码级已处理, 0 命中 ✓)")
+            continue
         assert len(old) == len(new), f"NON-EQUAL: {old} {len(old)} vs {new} {len(new)}"
         if word_boundary:
             pat = rb"(?<![A-Za-z0-9_])" + re.escape(old) + rb"(?![A-Za-z0-9_])"

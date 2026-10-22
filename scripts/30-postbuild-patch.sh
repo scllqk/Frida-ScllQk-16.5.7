@@ -80,26 +80,30 @@ fi
 
 echo "==> 5. 静态验证"
 FAIL=0
-# 5a. 特征串必须为 0
+# 5a. 特征串必须为 0 —— **零容忍**，分文件报告（这样能直接看出哪个文件有残留）
 # ⚠️ gmain/gdbus 必须词边界：裸 grep 会命中 gdbus_* 符号 / glib 路径子串（误报，
 #    实测产物内 gdbus 子串 58 处但独立串 0）。见 docs/06-pitfalls.md #16
+ARTIFACTS="scllqk-server scllqk-agent.so scllqk-gadget.so"
 for pat in 'js-loop' 'main-loop' 'pool-frida' 'gum-%d' 'frida:rpc' 'Frida/' \
            'Frida[A-Z]' 'Gum[A-Z]' 'GLib-GIO' \
            'frida-error-quark' 'gum-error-quark' 'linjector-' 'pool-%s' '27042' '27052' \
-           'frida-agent' 'agent-raw'; do
-    n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null | grep -c -- "$pat" || true)
-    if [ "$n" != "0" ]; then
-        echo "  ✗ 残留 $pat = $n"
-        FAIL=1
-    fi
-done
-for pat in 'gmain' 'gdbus'; do
-    n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null \
-        | grep -cE "(^|[^A-Za-z0-9_])$pat([^A-Za-z0-9_]|$)" || true)
-    if [ "$n" != "0" ]; then
-        echo "  ✗ 残留 $pat（词边界）= $n"
-        FAIL=1
-    fi
+           'frida-agent' 'agent-raw' 'gum-js-loop' 'frida-main-loop' \
+           'frida-eternal-agent' 'frida-agent-container' 'frida-agent-emulated' \
+           'gum-modify-thread-worker' 'frida-generate-certificate' 'frida-helper' \
+           'gmain' 'gdbus' 'gum-agent' 'gum-js' 'gumjs-runtime' 'gum-'; do
+    for f in $ARTIFACTS; do
+        if [ "$pat" = "gmain" ] || [ "$pat" = "gdbus" ]; then
+            n=$(strings -a "$f" 2>/dev/null \
+                | grep -cE "(^|[^A-Za-z0-9_])$pat([^A-Za-z0-9_]|$)" || true)
+        else
+            n=$(strings -a "$f" 2>/dev/null | grep -c -- "$pat" || true)
+        fi
+        if [ "$n" != "0" ]; then
+            echo "  ✗ 残留 $pat = $n  ($f)"
+            strings -a "$f" | grep -- "$pat" | head -3 | sed 's/^/      /'
+            FAIL=1
+        fi
+    done
 done
 # 5b. 替换特征必须在（从 identity.json 读，不硬编码）
 python3 - "$IDENTITY_ABS" <<'PY' || FAIL=1
@@ -111,8 +115,12 @@ checks = [
     ("selinux label", r["label"] + "_memfd"),
     ("socket 前缀", "/" + r["socket"] + "-"),
     ("D-Bus 目录", "re." + r["socket"] + ".server"),
-    ("HTTP 头", d["artifact_reps"]["Frida/"]),
+    # HTTP 头用 roots.ua —— 源码级（第 4 组）已把 "Frida/" 改成 "<ua>/"，
+    # artifact_reps["Frida/"] 为空表示"产物级不再替换"（避免期望一个不存在的串）
+    ("HTTP 头", r["ua"] + "/"),
     ("端口", "33333"),
+    ("gmain 词根", r["gmain"]),
+    ("gdbus 词根", r["gdbus"]),
 ]
 files = ["scllqk-server", "scllqk-agent.so", "scllqk-gadget.so"]
 blob = subprocess.run(["strings", "-a"] + files, capture_output=True, text=True).stdout

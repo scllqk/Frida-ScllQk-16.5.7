@@ -187,6 +187,23 @@ sub(CORE / "src" / "darwin" / "frida-helper-service.vala",
     label="helper-main-loop -> 运行时拟态")
 sub(CORE / "lib" / "agent" / "agent.vala", '"frida-eternal-agent"', f'"{THREAD_FALLBACK}-a"',
     label="frida-eternal-agent")
+# ★ 2026-10 零残留：emulated worker 线程名也含 "frida-agent"
+sub(CORE / "lib" / "agent" / "agent.vala", '"frida-agent-emulated"', f'"{THREAD_FALLBACK}-e"',
+    label="frida-agent-emulated 线程名")
+# ★ 2026-10 零残留：agent-container 线程名（server 进程里的真实线程，进产物）
+sub(CORE / "src" / "agent-container.vala", '"frida-agent-container"', f'"{THREAD_FALLBACK}-c"',
+    label="frida-agent-container 线程名")
+# ★ 2026-10 零残留：错误消息正文里的 "frida-agent"（会进 .rodata）
+sub(CORE / "src" / "host-session-service.vala",
+    '"Process with pid %u either refused to load frida-agent, "',
+    f'"Process with pid %u either refused to load agent, "',
+    label="错误消息里的 frida-agent")
+# ★ 2026-10 零残留：注释里的 frida-agent.so（注释会进 __FILE__/debug 串，
+#   且 release 构建也可能有残留）—— 改成中性描述
+sub(CORE / "src" / "linux" / "system-linux.c",
+    "we won't be able to write the frida-agent.so there and",
+    "we won't be able to write the agent library there and",
+    label="system-linux.c 注释里的 frida-agent.so")
 sub(CORE / "lib" / "base" / "p2p.vala", '"frida-generate-certificate"', f'"{THREAD_FALLBACK}-c"',
     label="frida-generate-certificate")
 sub(GUM / "gum" / "backend-linux" / "gumprocess-linux.c", '"gum-modify-thread-worker",',
@@ -483,7 +500,7 @@ print(f"  [ok] 磁盘改名 {len(renames)} 个文件")
 changed.append(("磁盘文件名对齐", "(多处)", len(renames)))
 
 # ---------------------------------------------------------------------------
-print("==> [12/12] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
+print("==> [12/13] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
 # 线程名拟态：优先复用宿主进程里已有的"看起来正常"的线程名，
 # 让注入后的 /proc/<pid>/task/*/comm 与原生 App 线程无异。
 # 找不到合适候选时退回 fallback（随机词根）。
@@ -731,6 +748,36 @@ else:
     print("  [--] gum 线程名拟态已存在，跳过")
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+print("==> [13/13] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
+# ★ 2026-10 CI 实测残留根因：
+#   compat/build.py 编译 arch-support（arm/arm64 变体）时，走
+#   grab_subprojects_from_parent()：
+#       subp_here = REPO_ROOT / "subprojects" / "frida-gum"
+#       若 subp_here 不存在 → git worktree add（从**原始 git 仓库**拉一份
+#                              **未魔改**的 frida-gum 源码）
+#   → arm/arm64 变体是用**未魔改**的 gum 编的
+#   → 产物里残留 gum-js-loop / frida-main-loop（原仓库就有的老问题）
+#
+#   修法：预先在 frida-core/subprojects/ 下放一个指向魔改后 gum 的符号链接，
+#        grab_subprojects_from_parent 见到它存在就跳过 worktree。
+#        （symlink_to 那条分支就在同一函数里，优先级最高）
+core_subprojects = CORE / "subprojects"
+core_subprojects.mkdir(parents=True, exist_ok=True)
+gum_link = core_subprojects / "frida-gum"
+if not gum_link.exists() and not gum_link.is_symlink():
+    try:
+        gum_link.symlink_to(GUM.resolve(), target_is_directory=True)
+        print(f"  [ok] 建立符号链接 {gum_link.relative_to(TREE)} -> 魔改后的 frida-gum")
+        changed.append(("arch-support gum 符号链接", str(gum_link.relative_to(TREE)), 1))
+    except OSError as e:
+        sys.exit(f"[FAIL] 无法创建符号链接 {gum_link}: {e}")
+elif gum_link.is_symlink():
+    print(f"  [ok] 符号链接已存在: {gum_link.relative_to(TREE)}")
+else:
+    print(f"  [--] {gum_link.relative_to(TREE)} 已存在（真实目录）")
+
+# ---------------------------------------------------------------------------
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)
@@ -898,5 +945,27 @@ for emb_file, label in ((CORE / "src" / "embed-agent.py", "agent"),
         else:
             hit = next(c for c in candidates if c in all_vala)
             print(f"  [ok] {label} 资源 {rn:<28} → {hit}()")
+
+print("==> VERIFY 5: arch-support 变体必须用魔改后的 gum")
+# 根因回顾：compat/build.py 的 grab_subprojects_from_parent() 在
+# frida-core/subprojects/frida-gum 不存在时，会用 `git worktree add` 从
+# **原始 git 仓库**拉一份**未魔改**的 frida-gum 源码来编译 arm/arm64 变体
+# → 产物里残留 gum-js-loop / frida-main-loop（5 处，2026-10 CI 实测）。
+# 修法：预先放符号链接指向魔改后的 gum。
+gum_link_check = CORE / "subprojects" / "frida-gum"
+if not gum_link_check.exists():
+    sys.exit("[FAIL] frida-core/subprojects/frida-gum 不存在 —— "
+             "arch-support 变体会用未魔改的 gum 源码编译（残留 gum-js-loop）")
+resolved = gum_link_check.resolve()
+if resolved != GUM.resolve():
+    sys.exit(f"[FAIL] frida-core/subprojects/frida-gum 指向 {resolved}，"
+             f"应为魔改后的 {GUM.resolve()}")
+# 再确认魔改后的 gum 里确实没有旧特征串
+scheduler = GUM / "bindings" / "gumjs" / "gumscriptscheduler.c"
+if scheduler.exists():
+    s = scheduler.read_text(encoding="utf-8")
+    if "gum-js-loop" in s:
+        sys.exit("[FAIL] 魔改后的 gum 里仍有 gum-js-loop —— 第 2 组没生效")
+print(f"  [ok] arch-support 将使用魔改后的 gum: {resolved}")
 
 print("  全部通过 ✓  下一步: rename-meson-refs 已内置；直接 20-build.sh")

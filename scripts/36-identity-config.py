@@ -103,8 +103,12 @@ def build(explicit_seed):
             "gadget": gen_root(rng, LEN_MEMFD, used),
         },
         # 产物级等长替换：值必须与原串等长，否则撑破 ELF（07 文档铁律）
+        # ⚠️ "Frida/" 的替换目标必须与 roots.ua **同源** ——
+        #    源码级（第 4 组）已把 "Frida/" 改成 "<ua>/"，
+        #    产物级再替换一次就会期望一个不存在的串。
+        #    留空 = 声明"源码级已处理，产物级无需再替换"。
         "artifact_reps": {
-            "Frida/": gen_root(rng, LEN_UA_HDR - 1, used) + "/",
+            "Frida/": "",
         },
     }
     # 各面之间不得存在互为子串的关系（否则一个串命中多面）
