@@ -289,12 +289,22 @@ print("==> [6/12] memfd / agent 资源名（去掉 -agent- / .so / 架构数字�
 #      → embed-agent.py 产出的资源名也必须是 "<memfd>-64"（不是 .so）
 lhs = CORE / "src" / "linux" / "linux-host-session.vala"
 MEMFD = R_MEMFD
-sub(lhs, 'Frida.Data.Agent.get_frida_agent_32_so_blob ()', 'Frida.Data.Agent.get_scllqk_agent_32_so_blob ()',
+# ⚠️ blob 函数名由**资源文件名派生**（tools/resource-compiler.vala:533
+#    identifier_from_filename：'-' 与 '.' → '_'，转小写）：
+#       资源名 "frida-agent-64.so" → identifier "frida_agent_64_so"
+#       → 函数 get_frida_agent_64_so_blob
+#    所以资源名改成 "<memfd>-64" 后，函数名必须同步变成 get_<memfd>_64_blob
+#    （少了 _so）—— 否则 vala 编译报 "The name `get_..._blob' does not exist"。
+BLOB32 = f"get_{MEMFD}_32_blob"
+BLOB64 = f"get_{MEMFD}_64_blob"
+BLOB_ARM = f"get_{MEMFD}_arm_blob"
+BLOB_ARM64 = f"get_{MEMFD}_arm64_blob"
+sub(lhs, 'Frida.Data.Agent.get_frida_agent_32_so_blob ()', f'Frida.Data.Agent.{BLOB32} ()',
     label="blob 函数名 32")
-sub(lhs, 'Frida.Data.Agent.get_frida_agent_64_so_blob ()', 'Frida.Data.Agent.get_scllqk_agent_64_so_blob ()',
+sub(lhs, 'Frida.Data.Agent.get_frida_agent_64_so_blob ()', f'Frida.Data.Agent.{BLOB64} ()',
     label="blob 函数名 64")
-sub(lhs, 'get_frida_agent_arm_so_blob ()', 'get_scllqk_agent_arm_so_blob ()', label="blob 函数名 arm")
-sub(lhs, 'get_frida_agent_arm64_so_blob ()', 'get_scllqk_agent_arm64_so_blob ()', label="blob 函数名 arm64")
+sub(lhs, 'get_frida_agent_arm_so_blob ()', f'{BLOB_ARM} ()', label="blob 函数名 arm")
+sub(lhs, 'get_frida_agent_arm64_so_blob ()', f'{BLOB_ARM64} ()', label="blob 函数名 arm64")
 sub(lhs, 'PathTemplate ("frida-agent-<arch>.so")', f'PathTemplate ("{MEMFD}-<arch>")',
     label="PathTemplate 去 -agent-/.so/架构数字")
 sub(lhs, 'new AgentResource ("frida-agent-arm.so"', f'new AgentResource ("{MEMFD}-arm"',
@@ -307,11 +317,17 @@ sub(lhs, 'name = "frida-agent-arm64.so";', f'name = "{MEMFD}-arm64";', label="em
 sub(CORE / "src" / "embed-agent.py", 'f"frida-agent-{flavor}.so"', f'f"{MEMFD}-{{flavor}}"',
     label="embed-agent.py 资源名去 .so")
 # 其他平台 host-session 的 blob 函数名
+# ⚠️ 同样按派生规则：资源名 "<memfd>-<flavor>" → get_<memfd>_<flavor>_blob
+#    （flavor: 32 / 64 / arm / arm64；无 _so 后缀）
 for f in (CORE / "src").rglob("*-host-session.vala"):
     s = f.read_text(encoding="utf-8")
-    n = s.count("get_frida_agent_")
+    n = 0
+    for flavor in ("32", "64", "arm", "arm64"):
+        old = f"get_frida_agent_{flavor}_so_blob"
+        if old in s:
+            n += s.count(old)
+            s = s.replace(old, f"get_{MEMFD}_{flavor}_blob")
     if n:
-        s = s.replace("get_frida_agent_", "get_scllqk_agent_")
         f.write_text(s, encoding="utf-8")
         changed.append((f.name + " blob 引用", str(f.relative_to(TREE)), n))
         print(f"  [ok] {f.name:<42} get_frida_agent_* x{n}")
@@ -349,9 +365,14 @@ sub(CORE / "src" / "linux" / "frida-helper-process.vala", 'make_temporary_helper
     'make_temporary_helper ("scllqk-helper-32", blob32.data)', label="helper-32 临时名")
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", 'make_temporary_helper ("frida-helper-64", blob64.data)',
     'make_temporary_helper ("scllqk-helper-64", blob64.data)', label="helper-64 临时名")
-sub(CORE / "src" / "linux" / "frida-helper-process.vala", "get_frida_helper_", "get_scllqk_helper_",
-    label="helper blob 函数名")
-
+# ⚠️ helper 的 blob 函数名**保持不动**（get_frida_helper_*_blob）。
+#    原因：embed-helper.py 的 linux 资源名是 "frida-helper-64" / "frida-helper-32"，
+#    函数名由资源名派生（tools/resource-compiler.vala identifier_from_filename：
+#    '-'/'.' → '_'，转小写）：
+#       "frida-helper-64" → "frida_helper_64" → get_frida_helper_64_blob
+#    资源名若改名，函数名必须同步，且 windows/darwin 三平台共 7 处调用点
+#    都要跟改 —— 收益（编译期资源名，不进产物）远小于风险。
+#    运行时真正可见的 helper 临时文件名已由上面两处改成 scllqk-helper-*。
 # ---------------------------------------------------------------------------
 print("==> [9/12] D-Bus 地址名 re.frida.server -> re.<socket>.server（接口名绝不能动！）")
 sub(CORE / "server" / "server.vala", 'private const string DEFAULT_DIRECTORY = "re.frida.server";',
@@ -790,5 +811,36 @@ for mb_path, target_snippet, const_name in target_checks:
         sys.exit(f"[FAIL] target 名不一致：meson {target_snippet!r} vs "
                  f"compat/build.py {const_name}={const_value!r}")
     print(f"  [ok] {const_name} = {const_value} 与 meson target 一致")
+
+# ★ blob 函数名与资源名一致性检查（2026-10 CI 实测踩过）：
+#   blob 函数名由**资源文件名**派生（tools/resource-compiler.vala:533
+#   identifier_from_filename：'-' 与 '.' → '_'，转小写）：
+#       资源名 "frida-agent-64.so" → identifier "frida_agent_64_so"
+#       → 函数 get_frida_agent_64_so_blob
+#   改了资源名而没同步函数名 → vala 编译报
+#   "The name `get_..._blob' does not exist in the context of `Frida.Data.Agent'"。
+#   这里从 embed-agent.py 的实际资源名反推期望函数名，与调用点比对。
+print("==> VERIFY 3: blob 函数名与 embed 资源名一致性")
+embed_py = (CORE / "src" / "embed-agent.py").read_text(encoding="utf-8")
+m = re.search(r'embedded_agent = priv_dir / f"([^"{]+)\{flavor\}"', embed_py)
+if m is None:
+    sys.exit("[FAIL] embed-agent.py: 找不到 linux/android 资源名模板 —— "
+             "无法校验 blob 函数名")
+resource_prefix = m.group(1)
+lhs_s = (CORE / "src" / "linux" / "linux-host-session.vala").read_text(encoding="utf-8")
+for flavor in ("32", "64", "arm", "arm64"):
+    resource_name = f"{resource_prefix}{flavor}"
+    expected_identifier = resource_name.replace("-", "_").replace(".", "_").lower()
+    expected_fn = f"get_{expected_identifier}_blob"
+    if expected_fn not in lhs_s:
+        sys.exit(f"[FAIL] blob 函数名不一致：资源名 {resource_name!r} 应派生 "
+                 f"{expected_fn}()，但 linux-host-session.vala 里找不到")
+    print(f"  [ok] 资源 {resource_name:<20} → {expected_fn}()")
+# 反向：不得残留旧的 frida_agent blob 引用
+if "get_frida_agent_" in lhs_s:
+    sys.exit("[FAIL] linux-host-session.vala 仍残留 get_frida_agent_* 引用")
+if "get_scllqk_agent_" in lhs_s:
+    sys.exit("[FAIL] linux-host-session.vala 仍残留 get_scllqk_agent_* 引用"
+             "（那是上一版的命名，与当前资源名不同步）")
 
 print("  全部通过 ✓  下一步: rename-meson-refs 已内置；直接 20-build.sh")
