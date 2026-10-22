@@ -121,6 +121,9 @@ jobs:
           md5sum dist/* | tee dist/md5sums.txt
 
       - name: Upload artifacts
+        # 配额表 6-12 小时才刷新：配额满时上传失败不应拖红整个构建。
+        # Release 用的是 dist/ 磁盘文件，不依赖 artifact。
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: scllqk-frida-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
