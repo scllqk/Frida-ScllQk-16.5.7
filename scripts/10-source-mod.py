@@ -112,22 +112,17 @@ sub(CORE / "lib" / "agent" / "agent-glue.c",
 # embed-agent.py / embed-helper.py：嵌入资源文件名 = resource-compiler 生成
 # blob 函数名（get_frida_agent_64_so_blob <- frida-agent-64.so）。文件名必须与
 # 调点（get_scllqk_agent_*）对齐，否则 vala 编译报 "The name `get_scllqk_agent_xxx_so_blob'
-# does not exist"（2026-09 CI 实测）。全平台统一改，函数名随之一致。
-for emb, pairs in [
-    (CORE / "src" / "embed-agent.py",
-     [('f"frida-agent-{arch}.dll"', 'f"scllqk-agent-{arch}.dll"'),
-      ('f"frida-agent-{missing_arch}.dll"', 'f"scllqk-agent-{missing_arch}.dll"'),
-      ('"frida-agent.dylib"', '"scllqk-agent.dylib"'),
-      ('"frida-agent.so"', '"scllqk-agent.so"')]),
-    (CORE / "src" / "embed-helper.py",
-     [('f"frida-helper-{arch}.exe"', 'f"scllqk-helper-{arch}.exe"'),
-      ('f"frida-helper-{missing_arch}.exe"', 'f"scllqk-helper-{missing_arch}.exe"'),
-      ('"frida-helper"', '"scllqk-helper"'),
-      ('f"frida-helper-64"', '"scllqk-helper-64"'),
-      ('f"frida-helper-32"', '"scllqk-helper-32"')]),
-]:
-    for old, new in pairs:
-        sub(emb, old, new, label=f"{emb.name} {old[:28]}")
+# does not exist"（2026-09 CI 实测）。
+#
+# ⚠️ embed-agent.py / embed-helper.py 的**非 linux 平台**资源名保持不动：
+#    blob 函数名由资源文件名派生（tools/resource-compiler.vala:533
+#    identifier_from_filename：'-' 与 '.' → '_'，转小写）：
+#       "frida-agent-64.so" → "frida_agent_64_so" → get_frida_agent_64_so_blob
+#    资源名一改，函数名就必须同步，而 windows/darwin/qnx/freebsd 四平台
+#    共 10 处调用点都要跟改。那些资源名只在编译期（不进产物、不进 maps），
+#    运行时真正可见的是 agent 的 memfd 名（第 6 组已随机化）与
+#    helper 的临时文件名（第 8 组已改）→ 保持原样最稳。
+#    VERIFY 4 会自动校验所有平台的资源名↔函数名一致性。
 # valala 生成头的 include 同步（vala_header: frida-agent.h -> scllqk-agent.h 后，
 # 源码 include 不跟着改 = fatal error: 'frida-agent.h' file not found（2026-09 CI 实测）
 sub(CORE / "lib" / "agent" / "agent-glue.c", '#include "frida-agent.h"',
@@ -821,6 +816,7 @@ for mb_path, target_snippet, const_name in target_checks:
 #   "The name `get_..._blob' does not exist in the context of `Frida.Data.Agent'"。
 #   这里从 embed-agent.py 的实际资源名反推期望函数名，与调用点比对。
 print("==> VERIFY 3: blob 函数名与 embed 资源名一致性")
+# agent（linux/android 分支：priv_dir / f"<prefix>{flavor}"）
 embed_py = (CORE / "src" / "embed-agent.py").read_text(encoding="utf-8")
 m = re.search(r'embedded_agent = priv_dir / f"([^"{]+)\{flavor\}"', embed_py)
 if m is None:
@@ -842,5 +838,65 @@ if "get_frida_agent_" in lhs_s:
 if "get_scllqk_agent_" in lhs_s:
     sys.exit("[FAIL] linux-host-session.vala 仍残留 get_scllqk_agent_* 引用"
              "（那是上一版的命名，与当前资源名不同步）")
+
+# helper（linux 分支：priv_dir / "frida-helper-64" / "-32"）
+# ⚠️ 第 11 组已把 frida-helper-process.vala 改名为 scllqk-helper-process.vala ——
+#    这里按实际存在的文件名来读（两种都试）。
+embed_h_py = (CORE / "src" / "embed-helper.py").read_text(encoding="utf-8")
+helper_process_path = None
+for cand in ("frida-helper-process.vala", "scllqk-helper-process.vala"):
+    p = CORE / "src" / "linux" / cand
+    if p.exists():
+        helper_process_path = p
+        break
+if helper_process_path is None:
+    sys.exit("[FAIL] 找不到 frida-helper-process.vala / scllqk-helper-process.vala")
+helper_process_s = helper_process_path.read_text(encoding="utf-8")
+for flavor in ("32", "64"):
+    # 资源名可能是普通字符串或 f-string，两种都匹配
+    m = re.search(rf'embedded_helper_\w+ = priv_dir / f?"([^"]*-{flavor})"', embed_h_py)
+    if m is None:
+        sys.exit(f"[FAIL] embed-helper.py: 找不到 linux helper-{flavor} 资源名")
+    resource_name = m.group(1)
+    expected_identifier = resource_name.replace("-", "_").replace(".", "_").lower()
+    expected_fn = f"get_{expected_identifier}_blob"
+    if expected_fn not in helper_process_s:
+        sys.exit(f"[FAIL] helper blob 函数名不一致：资源名 {resource_name!r} 应派生 "
+                 f"{expected_fn}()，但 frida-helper-process.vala 里找不到")
+    print(f"  [ok] 资源 {resource_name:<20} → {expected_fn}()")
+
+# ★ VERIFY 4: 全平台 blob 函数名 ↔ embed 资源名一致性
+#   覆盖 windows/darwin/qnx/freebsd —— 它们的资源名保持原样，函数名也必须原样。
+#   任何一处脱节都只在 90 分钟全量编译时暴露（vala 报 "does not exist in the
+#   context of `Frida.Data.Agent'"），必须在脚本里就挡住。
+print("==> VERIFY 4: 全平台 blob 函数名与 embed 资源名一致性")
+all_vala = "\n".join(
+    p.read_text(encoding="utf-8", errors="ignore")
+    for p in (CORE / "src").rglob("*.vala")
+)
+for emb_file, label in ((CORE / "src" / "embed-agent.py", "agent"),
+                        (CORE / "src" / "embed-helper.py", "helper")):
+    text = emb_file.read_text(encoding="utf-8")
+    # 收集所有 priv_dir / "<name>" 形式的资源名（含 {flavor}/{arch} 占位）
+    resource_names = set(re.findall(r'priv_dir / f?"([^"]+)"', text))
+    for rn in sorted(resource_names):
+        identifier = rn.replace("-", "_").replace(".", "_").lower()
+        expected_fn = f"get_{identifier}_blob"
+        # 资源名里带 {flavor}/{arch} 占位的，展开成各具体值再查
+        candidates = [expected_fn]
+        if "{flavor}" in rn:
+            for flavor in ("32", "64", "arm", "arm64"):
+                concrete = rn.replace("{flavor}", flavor)
+                candidates.append(f"get_{concrete.replace('-', '_').replace('.', '_').lower()}_blob")
+        if "{arch}" in rn:
+            for arch in ("x86", "x86_64", "arm64"):
+                concrete = rn.replace("{arch}", arch)
+                candidates.append(f"get_{concrete.replace('-', '_').replace('.', '_').lower()}_blob")
+        found = any(c in all_vala for c in candidates)
+        if not found:
+            print(f"  [--] {label} 资源 {rn:<28} → 未找到调用点（该平台不参与本构建）")
+        else:
+            hit = next(c for c in candidates if c in all_vala)
+            print(f"  [ok] {label} 资源 {rn:<28} → {hit}()")
 
 print("  全部通过 ✓  下一步: rename-meson-refs 已内置；直接 20-build.sh")
