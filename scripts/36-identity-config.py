@@ -100,6 +100,7 @@ def build(explicit_seed):
             "java": gen_root(rng, LEN_JAVA, used),
             "gmain": gen_root(rng, LEN_GMAIN, used),
             "gdbus": gen_root(rng, LEN_GDBUS, used),
+            "gadget": gen_root(rng, LEN_MEMFD, used),
         },
         # 产物级等长替换：值必须与原串等长，否则撑破 ELF（07 文档铁律）
         "artifact_reps": {

@@ -42,6 +42,7 @@ IDENT = json.loads(Path(args.identity).read_text(encoding="utf-8"))
 ROOTS = IDENT["roots"]
 R_THREAD = ROOTS["thread"]
 R_MEMFD = ROOTS["memfd"]
+R_GADGET = ROOTS["gadget"]
 R_LABEL = ROOTS["label"]
 R_SOCKET = ROOTS["socket"]
 R_UA = ROOTS["ua"]
@@ -365,16 +366,28 @@ print("==> [10/12] SONAME / 库名去 agent-raw 模式特征")
 # ★ 2026-10 修正：原实现 SONAME 仍是 "libscllqk-agent-raw.so"
 #   —— "agent" + "raw" 都是特征词，strstr("agent") 一条规则即命中。
 #   改为 shared_library('<memfd>-raw') → SONAME "lib<memfd>-raw.so"
-#   ⚠️ shared_library 的第一个参数同时决定产物文件名与 SONAME；
-#      custom_target 的 output 名必须同步（否则 meson 找不到文件）。
+#
+# ⚠️ 关键区分：meson 的 **target 名**（custom_target('xxx', ...)）是构建系统内部
+#   标识，会被 compat/build.py 的 AGENT_TARGET 等常量按名 invoke ——
+#   **必须与 build.py 一致**，改成随机词根会导致
+#   "Can't invoke target `scllqk-agent`: target not found"（2026-10 CI 实测）。
+#   随机化只作用于**产物文件名 / SONAME**（output: 与 shared_library 的第一个参数），
+#   那才是会出现在 /proc/<pid>/maps 与 dl_iterate_phdr 里的东西。
 sub(CORE / "lib" / "agent" / "meson.build", "shared_library('frida-agent-raw', agent_sources,",
     f"shared_library('{MEMFD}-raw', agent_sources,", label="agent SONAME 去 agent-raw")
+# modulated_agent 的输出文件名（产物名，不是 target 名）
 sub(CORE / "lib" / "agent" / "meson.build", "output: 'libfrida-agent-modulated' + shlib_suffix,",
     f"output: 'lib{MEMFD}-modulated' + shlib_suffix,", label="modulated 输出名")
-sub(CORE / "lib" / "agent" / "meson.build", "custom_target('frida-agent-modulated',",
-    f"custom_target('{MEMFD}-modulated',", label="modulated target 名")
-sub(CORE / "lib" / "agent" / "meson.build", "custom_target('frida-agent',",
-    f"custom_target('{MEMFD}-agent',", label="agent target 名")
+# gadget 同理（gadget 也是注入进目标进程的库，SONAME 同样会出现在 maps 里）
+# ⚠️ 用**另一个**随机词根 —— agent 与 gadget 的 SONAME 不能相同
+#    （同名 SONAME 会让链接器/加载器产生歧义）
+sub(CORE / "lib" / "gadget" / "meson.build", "shared_library('frida-gadget-raw', gadget_sources,",
+    f"shared_library('{R_GADGET}-raw', gadget_sources,", label="gadget SONAME 去 gadget-raw")
+sub(CORE / "lib" / "gadget" / "meson.build", "output: 'libfrida-gadget-modulated' + shlib_suffix,",
+    f"output: 'lib{R_GADGET}-gadget-modulated' + shlib_suffix,", label="gadget modulated 输出名")
+# ⚠️ custom_target 的第一个参数（target 名）保持不变 —— 它必须与
+#    compat/build.py 的 AGENT_TARGET / GADGET_TARGET 一致。
+#    （第 11 组的 sed 会把 'frida-agent' 一律改成 'scllqk-agent'，两处自然对齐。）
 
 # ---------------------------------------------------------------------------
 print("==> [11/12] 磁盘文件名对齐（mod 只改内容引用 → configure 会连环报 File does not exist）")
@@ -752,4 +765,30 @@ for roots, patterns in checks:
                         bad += 1
 if bad:
     sys.exit(f"\n[FAIL] {bad} 处残留，修复后再进容器")
+
+# ★ target 名一致性检查（2026-10 CI 实测踩过）：
+#   meson 的 custom_target('xxx') 的 xxx 是**构建系统内部标识**，
+#   compat/build.py 会按 AGENT_TARGET / GADGET_TARGET 等常量 invoke 它。
+#   两边不一致 → "Can't invoke target `scllqk-agent`: target not found"，
+#   且只有在全量编译（~90 分钟）时才发现 —— 必须在脚本里就挡住。
+#   随机化只该作用于 output:（产物文件名 / SONAME），不该动 target 名。
+print("==> VERIFY 2: target 名与 compat/build.py 常量一致性")
+target_checks = [
+    (CORE / "lib" / "agent" / "meson.build", "custom_target('scllqk-agent',", "AGENT_TARGET"),
+    (CORE / "lib" / "gadget" / "meson.build", "custom_target('scllqk-gadget',", "GADGET_TARGET"),
+]
+for mb_path, target_snippet, const_name in target_checks:
+    s = mb_path.read_text(encoding="utf-8")
+    if target_snippet not in s:
+        sys.exit(f"[FAIL] {mb_path.name}: 缺少 target 定义 {target_snippet!r}")
+    build_py_s = (CORE / "compat" / "build.py").read_text(encoding="utf-8")
+    m = re.search(rf'^{const_name}\s*=\s*"([^"]+)"', build_py_s, re.M)
+    if m is None:
+        sys.exit(f"[FAIL] compat/build.py: 找不到常量 {const_name}")
+    const_value = m.group(1)
+    if const_value not in target_snippet:
+        sys.exit(f"[FAIL] target 名不一致：meson {target_snippet!r} vs "
+                 f"compat/build.py {const_name}={const_value!r}")
+    print(f"  [ok] {const_name} = {const_value} 与 meson target 一致")
+
 print("  全部通过 ✓  下一步: rename-meson-refs 已内置；直接 20-build.sh")
