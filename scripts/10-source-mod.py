@@ -174,6 +174,22 @@ sub(GUM / "bindings" / "gumjs" / "gumscriptscheduler.c",
     'g_thread_new ("gum-js-loop",',
     f'g_thread_new (gum_thread_name_pick ("{THREAD_FALLBACK}"),',
     label="gum-js-loop -> 运行时拟态")
+# ★ 2026-10-29 补：gumscriptscheduler.c 只 include 了局部头，看不到 gumprocess.h
+#   里的声明 → implicit declaration（C99 下按返回 int 处理，64 位指针截断，
+#   传给 g_thread_new 当线程名即野指针，注入必崩；CI 39754970187 实锤 2 条 warning）。
+#   frida-glue.c 因 include <gum/gum.h> 有声明所以没事，此文件必须显式补上。
+sched_c = GUM / "bindings" / "gumjs" / "gumscriptscheduler.c"
+sched_s = sched_c.read_text(encoding="utf-8")
+if "gum/gumprocess.h" not in sched_s and "gum/gum.h" not in sched_s:
+    anchor = '#include "gumscriptscheduler.h"'
+    if anchor not in sched_s:
+        sys.exit("[FAIL] gumscriptscheduler.c 锚点 include 未找到，无法补声明头")
+    sched_s = sched_s.replace(anchor, anchor + "\n\n#include <gum/gumprocess.h>", 1)
+    sched_c.write_text(sched_s, encoding="utf-8")
+    print("  [ok] gumscriptscheduler.c 补 #include <gum/gumprocess.h>")
+    changed.append(("gumscriptscheduler.c 补 include", "subprojects/frida-gum/bindings/gumjs/gumscriptscheduler.c", 1))
+else:
+    print("  [ok] gumscriptscheduler.c 已含声明头，跳过")
 sub(CORE / "src" / "frida-glue.c",
     'g_thread_new ("frida-main-loop", run_main_loop, NULL);',
     f'g_thread_new (gum_thread_name_pick ("{THREAD_FALLBACK}"), run_main_loop, NULL);',
@@ -601,7 +617,7 @@ gum_thread_name_is_blocked (const gchar * name)
   if (name == NULL)
     return TRUE;
 
-  if (!g_once_init_enter (&initialized))
+  if (g_once_init_enter (&initialized))
     {
       /* Two-element cross product of the fragment lists. */
       const gchar * const * a;
@@ -1057,5 +1073,25 @@ if mimic_c.exists():
             sys.exit(f"[FAIL] gumthreadname.c 的代码里出现明文 {literal!r} —— "
                      f"会进产物成为特征串，必须用片段拼接")
     print("  [ok] gumthreadname.c 代码段无明文特征串")
+
+# ★ VERIFY 7: 调用 gum_thread_name_pick 的 C 文件必须能看到声明
+#   2026-10-29 血泪：gumscriptscheduler.c 缺 include → implicit declaration，
+#   编译器按返回 int 处理，64 位指针截断后传给 g_thread_new，注入必崩；
+#   CI 日志里是 2 条 warning，不挡构建，一路绿灯进了 Release。
+#   此检查在脚本层挡住（90 分钟编译等不起）。
+print("==> VERIFY 7: C 调用点声明可见性")
+for c_file in list(GUM.rglob("*.c")) + list(CORE.rglob("*.c")):
+    try:
+        s = c_file.read_text(encoding="utf-8")
+    except Exception:
+        continue
+    if "gum_thread_name_pick (" not in s:
+        continue
+    if "gum_thread_name_pick (const gchar" in s or "gum_thread_name_pick (const char" in s:
+        continue  # 定义处（gumthreadname.c），跳过
+    if not any(h in s for h in ("gum/gumprocess.h", "gum/gum.h", "gumthreadname.h")):
+        sys.exit(f"[FAIL] {c_file.relative_to(TREE)} 调用 gum_thread_name_pick "
+                 "却没 include 声明头 —— 会 implicit declaration（int 截断指针，64 位必崩）")
+print("  [ok] 全部 C 调用点声明可见")
 
 print("  全部通过 ✓  下一步: rename-meson-refs 已内置；直接 20-build.sh")
