@@ -906,19 +906,29 @@ print("==> [14/14] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux
 #   类名派生：C + R_HELPER 首字母大写（Vala 类名须大写开头，每版随机）。
 #   安全边界：只动类名+构造名；方法名/接口 LinuxRemoteHelper 不动（D-Bus 契约面）。
 SVC_CLS = "C" + R_HELPER.capitalize()
-sub(CORE / "src" / "linux" / "frida-helper-service.vala",
+# ⚠️ 第 11 组已把 src/linux/frida-helper-*.vala 改名为 scllqk-helper-*.vala ——
+#    按实际存在的文件名来改（两种都试，VERIFY 3 helper 段同款写法）。
+_svc_path = None
+for _cand in ("frida-helper-service.vala", "scllqk-helper-service.vala"):
+    _p = CORE / "src" / "linux" / _cand
+    if _p.exists():
+        _svc_path = _p
+        break
+if _svc_path is None:
+    sys.exit("[FAIL] 找不到 frida-helper-service.vala / scllqk-helper-service.vala")
+sub(_svc_path,
     "public class LinuxHelperService : Object, LinuxRemoteHelper {",
     f"public class {SVC_CLS} : Object, LinuxRemoteHelper {{",
     label="HelperService 类声明改名")
-sub(CORE / "src" / "linux" / "frida-helper-service.vala",
+sub(_svc_path,
     "var service = new LinuxHelperService (parent_address);",
     f"var service = new {SVC_CLS} (parent_address);",
     label="HelperService 实例化改名")
-sub(CORE / "src" / "linux" / "frida-helper-service.vala",
+sub(_svc_path,
     "public LinuxHelperService (string parent_address) {",
     f"public {SVC_CLS} (string parent_address) {{",
     label="HelperService 构造函数改名")
-_svc_s = (CORE / "src" / "linux" / "frida-helper-service.vala").read_text(encoding="utf-8")
+_svc_s = _svc_path.read_text(encoding="utf-8")
 if "LinuxHelperService" in _svc_s:
     sys.exit("[FAIL] LinuxHelperService 改名不彻底，仍有残留")
 print(f"  [ok] LinuxHelperService -> {SVC_CLS}（3 处）")
