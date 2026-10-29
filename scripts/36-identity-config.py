@@ -119,6 +119,13 @@ def build(explicit_seed):
             "susp": gen_root(rng, LEN_MEMFD, used),
             "upipe": gen_root(rng, LEN_MEMFD, used),
             "mfdns": gen_root(rng, LEN_MEMFD, used),
+            # ★ 2026-10-29 batch4：agent/base 公有类改名用（BaseAgentSession/AgentContainer/
+            #   AgentMessageTransmitter/PortalClient/LinuxHelperBackend）
+            "basesess": gen_root(rng, LEN_MEMFD, used),
+            "agentcont": gen_root(rng, LEN_MEMFD, used),
+            "msgtx": gen_root(rng, LEN_MEMFD, used),
+            "portalcli": gen_root(rng, LEN_MEMFD, used),
+            "helperbe": gen_root(rng, LEN_MEMFD, used),
         },
         # 产物级等长替换：值必须与原串等长，否则撑破 ELF（07 文档铁律）
         # ⚠️ "Frida/" 的替换目标必须与 roots.ua **同源** ——

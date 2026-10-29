@@ -168,6 +168,10 @@ if [ "$n3" != "0" ]; then echo "  ✗ Server 命名空间改名未生效，残�
 # ★ 2026-10-29：Runner 等 4 私有类 + UnixPipe/MFD 命名空间随机化后派生符号应整体消失
 n4=$(strings -a scllqk-server | grep -cE 'frida_(agent_runner_|inject_session|remote_call_builder_|thread_suspend_scope_|unix_pipe|memory_file_descriptor_)' || true)
 if [ "$n4" != "0" ]; then echo "  ✗ batch3 改名未生效，残留 x$n4"; FAIL=1; else echo "  ✓ batch3 派生符号已清零"; fi
+# 5h. batch4 gates：base_agent_session/agent_container/agent_message/portal_client/helper_backend 必须 0
+# ★ 2026-10-29：5 个 agent/base 公有类随机化后派生符号应整体消失
+n5=$(strings -a scllqk-server | grep -cE 'frida_(base_agent_session_|agent_container_|agent_message_transmitter_|portal_client_|linux_helper_backend_)' || true)
+if [ "$n5" != "0" ]; then echo "  ✗ batch4 改名未生效，残留 x$n5"; FAIL=1; else echo "  ✓ batch4 派生符号已清零"; fi
 
 if [ "$FAIL" != "0" ]; then
     echo "❌ 静态验证失败"

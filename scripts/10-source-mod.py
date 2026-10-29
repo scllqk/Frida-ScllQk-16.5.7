@@ -553,7 +553,7 @@ print(f"  [ok] 磁盘改名 {len(renames)} 个文件")
 changed.append(("磁盘文件名对齐", "(多处)", len(renames)))
 
 # ---------------------------------------------------------------------------
-print("==> [12/16] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
+print("==> [12/17] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
 # 线程名拟态：优先复用宿主进程里已有的"看起来正常"的线程名，
 # 让注入后的 /proc/<pid>/task/*/comm 与原生 App 线程无异。
 # 找不到合适候选时退回 fallback（随机词根）。
@@ -868,7 +868,7 @@ else:
 
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-print("==> [13/16] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
+print("==> [13/17] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
 # ★ 2026-10 CI 实测残留根因：
 #   compat/build.py 编译 arch-support（arm/arm64 变体）时，走
 #   grab_subprojects_from_parent()：
@@ -897,7 +897,7 @@ else:
     print(f"  [--] {gum_link.relative_to(TREE)} 已存在（真实目录）")
 
 # ---------------------------------------------------------------------------
-print("==> [14/16] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
+print("==> [14/17] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
 # ★ 2026-10-29：静态差分（官版1022条 vs 深版362条）发现 76 个 Vala 生成的 C 符号串
 #   （如 frida_linux_helper_service_real_kill_co）躺在 .text/.rodata，明文可见。
 #   dynsym 零导出（pyelftools 实锤 252 个里 0 个 frida/gum），strip 已做——
@@ -934,7 +934,7 @@ if "LinuxHelperService" in _svc_s:
 print(f"  [ok] LinuxHelperService -> {SVC_CLS}（3 处）")
 
 # ---------------------------------------------------------------------------
-print("==> [15/16] 命名空间 Frida.Server 随机化（剔除 frida_server_* 符号串×13）")
+print("==> [15/17] 命名空间 Frida.Server 随机化（剔除 frida_server_* 符号串×13）")
 # ★ 2026-10-29：server/server.vala 的 `namespace Frida.Server` 派生全部 frida_server_*：
 #   application×9 + main + on_log_message + run_application（dynsym 零导出仍明文躺 .text）。
 #   私有命名空间：外部 vala 零引用（全树 grep 仅声明处 1 命中）；C 胶水 5 处同步改名。
@@ -961,7 +961,7 @@ if "Frida.Server" in _srv_v:
 print(f"  [ok] Frida.Server -> Frida.{SRV_NS}（vala 1 处 + C胶水 4 符号）")
 
 # ---------------------------------------------------------------------------
-print("==> [16/16] agent/后端私有类+命名空间批量改名（再剔 9 符号串）")
+print("==> [16/17] agent/后端私有类+命名空间批量改名（再剔 9 符号串）")
 # ★ 2026-10-29 batch3：Runner（agent.vala 私有类）+ InjectSession/RemoteCallBuilder/
 #   ThreadSuspendScope（backend.vala 私有类）+ UnixPipe/MemoryFileDescriptor（私有命名空间）。
 #   外部引用已查：Runner/Agent.Runner、三个后端类、UnixPipe、MFD 限定引用各守在
@@ -1011,6 +1011,48 @@ for _tok, _path in (("Runner", CORE / "lib" / "agent" / "agent.vala"),
     if _tok in _path.read_text(encoding="utf-8"):
         sys.exit(f"[FAIL] {_tok} 改名不彻底")
 print(f"  [ok] batch3 改名完成（Runner/InjectSession/RemoteCallBuilder/ThreadSuspendScope/UnixPipe/MFD）")
+
+# ---------------------------------------------------------------------------
+print("==> [17/17] agent/base 公有类批量改名（再剔 8 符号串）")
+# ★ 2026-10-29 batch4：BaseAgentSession/AgentContainer/AgentMessageTransmitter/
+#   PortalClient/LinuxHelperBackend。公有类但只在内部文件间引用（D-Bus 名/公开 C API
+#   无牵连，frida.vala:3379 只是内部 new）。
+#   ⚠️ AgentContainer 必须整词替换——darwin 有同名子串接口 MappedAgentContainer，不能误伤。
+R_BASESESS = "B" + ROOTS["basesess"].capitalize()
+R_AGENTCONT = "N" + ROOTS["agentcont"].capitalize()
+R_MSGTX = "G" + ROOTS["msgtx"].capitalize()
+R_PORTALCLI = "P" + ROOTS["portalcli"].capitalize()
+R_HELPERBE = "H" + ROOTS["helperbe"].capitalize()
+for _f, _n in (("lib/gadget/gadget.vala", 2), ("lib/payload/portal-client.vala", 2),
+               ("lib/agent/agent.vala", 3), ("lib/payload/base-agent-session.vala", 1)):
+    sub(CORE / _f, "BaseAgentSession", R_BASESESS, count=_n, label=f"BaseAgentSession @{_f}")
+for _f, _n in (("src/qnx/qnx-host-session.vala", 2), ("src/freebsd/freebsd-host-session.vala", 2),
+               ("src/linux/linux-host-session.vala", 2), ("src/darwin/darwin-host-session.vala", 2),
+               ("src/windows/windows-host-session.vala", 2), ("src/agent-container.vala", 3)):
+    regex_sub(CORE / _f, r"\bAgentContainer\b", R_AGENTCONT, _n, f"AgentContainer整词 @{_f}")
+for _f, _n in (("src/barebone/barebone-host-session.vala", 2),
+               ("lib/payload/base-agent-session.vala", 2), ("lib/base/session.vala", 2)):
+    sub(CORE / _f, "AgentMessageTransmitter", R_MSGTX, count=_n, label=f"MsgTx @{_f}")
+for _f, _n in (("lib/gadget/gadget.vala", 6), ("lib/agent/agent.vala", 4),
+               ("lib/payload/portal-client.vala", 2)):
+    sub(CORE / _f, "PortalClient", R_PORTALCLI, count=_n, label=f"PortalClient @{_f}")
+_HELPERBE_FILES = [CORE / "src" / "frida.vala"]
+for _f in ("frida-helper-service.vala", "scllqk-helper-service.vala",
+           "frida-helper-backend.vala", "scllqk-helper-backend.vala",
+           "frida-helper-process.vala", "scllqk-helper-process.vala"):
+    _p = CORE / "src" / "linux" / _f
+    if _p.exists():
+        _HELPERBE_FILES.append(_p)
+if len(_HELPERBE_FILES) != 4:
+    sys.exit(f"[FAIL] LinuxHelperBackend 引用文件只找到 {len(_HELPERBE_FILES)}/4")
+for _p in _HELPERBE_FILES:
+    sub(_p, "LinuxHelperBackend", R_HELPERBE, label=f"HelperBackend @{_p.name}")
+for _tok, _path in (("BaseAgentSession", CORE / "lib" / "agent" / "agent.vala"),
+                    ("PortalClient", CORE / "lib" / "agent" / "agent.vala"),
+                    ("LinuxHelperBackend", _HELPERBE_FILES[0] if _HELPERBE_FILES[0].name == "frida.vala" else _HELPERBE_FILES[1])):
+    if _tok in _path.read_text(encoding="utf-8"):
+        sys.exit(f"[FAIL] {_tok} 改名不彻底")
+print(f"  [ok] batch4 改名完成（BaseAgentSession/AgentContainer/MsgTx/PortalClient/HelperBackend）")
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)
