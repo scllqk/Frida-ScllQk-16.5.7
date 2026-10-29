@@ -553,7 +553,7 @@ print(f"  [ok] 磁盘改名 {len(renames)} 个文件")
 changed.append(("磁盘文件名对齐", "(多处)", len(renames)))
 
 # ---------------------------------------------------------------------------
-print("==> [12/14] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
+print("==> [12/15] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
 # 线程名拟态：优先复用宿主进程里已有的"看起来正常"的线程名，
 # 让注入后的 /proc/<pid>/task/*/comm 与原生 App 线程无异。
 # 找不到合适候选时退回 fallback（随机词根）。
@@ -868,7 +868,7 @@ else:
 
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-print("==> [13/14] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
+print("==> [13/15] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
 # ★ 2026-10 CI 实测残留根因：
 #   compat/build.py 编译 arch-support（arm/arm64 变体）时，走
 #   grab_subprojects_from_parent()：
@@ -897,7 +897,7 @@ else:
     print(f"  [--] {gum_link.relative_to(TREE)} 已存在（真实目录）")
 
 # ---------------------------------------------------------------------------
-print("==> [14/14] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
+print("==> [14/15] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
 # ★ 2026-10-29：静态差分（官版1022条 vs 深版362条）发现 76 个 Vala 生成的 C 符号串
 #   （如 frida_linux_helper_service_real_kill_co）躺在 .text/.rodata，明文可见。
 #   dynsym 零导出（pyelftools 实锤 252 个里 0 个 frida/gum），strip 已做——
@@ -932,6 +932,33 @@ _svc_s = _svc_path.read_text(encoding="utf-8")
 if "LinuxHelperService" in _svc_s:
     sys.exit("[FAIL] LinuxHelperService 改名不彻底，仍有残留")
 print(f"  [ok] LinuxHelperService -> {SVC_CLS}（3 处）")
+
+# ---------------------------------------------------------------------------
+print("==> [15/15] 命名空间 Frida.Server 随机化（剔除 frida_server_* 符号串×13）")
+# ★ 2026-10-29：server/server.vala 的 `namespace Frida.Server` 派生全部 frida_server_*：
+#   application×9 + main + on_log_message + run_application（dynsym 零导出仍明文躺 .text）。
+#   私有命名空间：外部 vala 零引用（全树 grep 仅声明处 1 命中）；C 胶水 5 处同步改名。
+#   派生：Frida. + R_ENTRY 首字母大写（每版随机；与 agent 入口同根无妨，作用域不同）。
+#   安全边界：文件名/接口名/D-Bus 名不动；_frida_server_ios_tvos_configure 等手写 C 函数不动。
+SRV_NS = R_ENTRY.capitalize()
+sub(CORE / "server" / "server.vala",
+    "namespace Frida.Server {",
+    f"namespace Frida.{SRV_NS} {{",
+    label="Server 命名空间随机化")
+for _sym in ("frida_server_environment_init",
+             "frida_server_environment_set_verbose_logging_enabled",
+             "frida_server_environment_configure"):
+    _rest = _sym[len("frida_server_"):]
+    _new = f"frida_{R_ENTRY}_{_rest}"
+    sub(CORE / "server" / "server-glue.c", _sym, _new, label=f"C胶水 {_sym}")
+    sub(CORE / "server" / "server-glue.h", _sym, _new, label=f"C头 {_sym}")
+_sym = "frida_server_on_log_message"
+_new = f"frida_{R_ENTRY}_on_log_message"
+sub(CORE / "server" / "server-glue.c", _sym, _new, label=f"C胶水 {_sym}")
+_srv_v = (CORE / "server" / "server.vala").read_text(encoding="utf-8")
+if "Frida.Server" in _srv_v:
+    sys.exit("[FAIL] Frida.Server 命名空间改名不彻底")
+print(f"  [ok] Frida.Server -> Frida.{SRV_NS}（vala 1 处 + C胶水 4 符号）")
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)

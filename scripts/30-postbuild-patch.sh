@@ -159,6 +159,11 @@ echo "  [info] gdbus 词边界命中（符号+路径属预期）: $n"
 # ★ 2026-10-29：LinuxHelperService 类名随机化后，其派生 C 符号串应整体消失
 n2=$(strings -a scllqk-server | grep -c 'frida_linux_helper_service_' || true)
 if [ "$n2" != "0" ]; then echo "  ✗ Vala 类改名未生效，残留 frida_linux_helper_service_* x$n2"; FAIL=1; else echo "  ✓ frida_linux_helper_service_* 已清零"; fi
+# 5f. 命名空间改名 gates：frida_server_application_/environment_/on_log/run_application/main 必须 0
+# ★ 2026-10-29：Frida.Server 命名空间随机化后，派生 13 符号串应整体消失
+#   （裸 frida_server_ 不查：darwin policy-softener 那条是下一批，不在此列）
+n3=$(strings -a scllqk-server | grep -cE 'frida_server_(application_|environment_|on_log_message|run_application|main)' || true)
+if [ "$n3" != "0" ]; then echo "  ✗ Server 命名空间改名未生效，残留 x$n3"; FAIL=1; else echo "  ✓ frida_server_* 应用符号已清零"; fi
 
 if [ "$FAIL" != "0" ]; then
     echo "❌ 静态验证失败"
