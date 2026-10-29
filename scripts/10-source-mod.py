@@ -553,7 +553,7 @@ print(f"  [ok] 磁盘改名 {len(renames)} 个文件")
 changed.append(("磁盘文件名对齐", "(多处)", len(renames)))
 
 # ---------------------------------------------------------------------------
-print("==> [12/17] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
+print("==> [12/18] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
 # 线程名拟态：优先复用宿主进程里已有的"看起来正常"的线程名，
 # 让注入后的 /proc/<pid>/task/*/comm 与原生 App 线程无异。
 # 找不到合适候选时退回 fallback（随机词根）。
@@ -868,7 +868,7 @@ else:
 
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-print("==> [13/17] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
+print("==> [13/18] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
 # ★ 2026-10 CI 实测残留根因：
 #   compat/build.py 编译 arch-support（arm/arm64 变体）时，走
 #   grab_subprojects_from_parent()：
@@ -897,7 +897,7 @@ else:
     print(f"  [--] {gum_link.relative_to(TREE)} 已存在（真实目录）")
 
 # ---------------------------------------------------------------------------
-print("==> [14/17] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
+print("==> [14/18] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
 # ★ 2026-10-29：静态差分（官版1022条 vs 深版362条）发现 76 个 Vala 生成的 C 符号串
 #   （如 frida_linux_helper_service_real_kill_co）躺在 .text/.rodata，明文可见。
 #   dynsym 零导出（pyelftools 实锤 252 个里 0 个 frida/gum），strip 已做——
@@ -934,7 +934,7 @@ if "LinuxHelperService" in _svc_s:
 print(f"  [ok] LinuxHelperService -> {SVC_CLS}（3 处）")
 
 # ---------------------------------------------------------------------------
-print("==> [15/17] 命名空间 Frida.Server 随机化（剔除 frida_server_* 符号串×13）")
+print("==> [15/18] 命名空间 Frida.Server 随机化（剔除 frida_server_* 符号串×13）")
 # ★ 2026-10-29：server/server.vala 的 `namespace Frida.Server` 派生全部 frida_server_*：
 #   application×9 + main + on_log_message + run_application（dynsym 零导出仍明文躺 .text）。
 #   私有命名空间：外部 vala 零引用（全树 grep 仅声明处 1 命中）；C 胶水 5 处同步改名。
@@ -961,7 +961,7 @@ if "Frida.Server" in _srv_v:
 print(f"  [ok] Frida.Server -> Frida.{SRV_NS}（vala 1 处 + C胶水 4 符号）")
 
 # ---------------------------------------------------------------------------
-print("==> [16/17] agent/后端私有类+命名空间批量改名（再剔 9 符号串）")
+print("==> [16/18] agent/后端私有类+命名空间批量改名（再剔 9 符号串）")
 # ★ 2026-10-29 batch3：Runner（agent.vala 私有类）+ InjectSession/RemoteCallBuilder/
 #   ThreadSuspendScope（backend.vala 私有类）+ UnixPipe/MemoryFileDescriptor（私有命名空间）。
 #   外部引用已查：Runner/Agent.Runner、三个后端类、UnixPipe、MFD 限定引用各守在
@@ -1013,7 +1013,7 @@ for _tok, _path in (("Runner", CORE / "lib" / "agent" / "agent.vala"),
 print(f"  [ok] batch3 改名完成（Runner/InjectSession/RemoteCallBuilder/ThreadSuspendScope/UnixPipe/MFD）")
 
 # ---------------------------------------------------------------------------
-print("==> [17/17] agent/base 公有类批量改名（再剔 8 符号串）")
+print("==> [17/18] agent/base 公有类批量改名（再剔 8 符号串）")
 # ★ 2026-10-29 batch4：BaseAgentSession/AgentContainer/AgentMessageTransmitter/
 #   PortalClient/LinuxHelperBackend。公有类但只在内部文件间引用（D-Bus 名/公开 C API
 #   无牵连，frida.vala:3379 只是内部 new）。
@@ -1053,6 +1053,38 @@ for _tok, _path in (("BaseAgentSession", CORE / "lib" / "agent" / "agent.vala"),
     if _tok in _path.read_text(encoding="utf-8"):
         sys.exit(f"[FAIL] {_tok} 改名不彻底")
 print(f"  [ok] batch4 改名完成（BaseAgentSession/AgentContainer/MsgTx/PortalClient/HelperBackend）")
+
+# ---------------------------------------------------------------------------
+print("==> [18/18] 控制面+web+dbus基类批量改名（再剔 11 符号串）")
+# ★ 2026-10-29 batch5：AgentSessionEntry（control-service 私有类）+ schedule_on_frida_thread
+#   （同文件私有方法）+ WebService（整词，避开 WebServiceFlavor/Transport）+
+#   BaseDBusHostSession（抽象基类，8 文件）+ SystemServerAgent（linux 私有类）。
+#   注：barebone 的 frida_context 属性不改——产物里无 barebone_ 派生串，改了也验证不了。
+R_AGENTENTRY = "E" + ROOTS["agententry"].capitalize()
+R_SCHEDTH = "s" + ROOTS["schedth"]
+R_WEBSVC = "W" + ROOTS["websvc"].capitalize()
+R_BASEDBUS = "D" + ROOTS["basedbus"].capitalize()
+R_SYSAGENT = "Y" + ROOTS["sysagent"].capitalize()
+sub(CORE / "src" / "control-service.vala", "AgentSessionEntry", R_AGENTENTRY,
+    count=11, label="AgentSessionEntry 私有类改名")
+sub(CORE / "src" / "control-service.vala", "schedule_on_frida_thread", R_SCHEDTH,
+    count=2, label="control-service 内部调度方法改名")
+for _f, _n in (("src/portal-service.vala", 4), ("src/control-service.vala", 2),
+               ("lib/gadget/gadget.vala", 2), ("lib/base/socket.vala", 2)):
+    regex_sub(CORE / _f, r"\bWebService\b", R_WEBSVC, _n, f"WebService整词 @{_f}")
+for _f, _n in (("src/host-session-service.vala", 2), ("src/qnx/qnx-host-session.vala", 1),
+               ("src/freebsd/freebsd-host-session.vala", 1), ("src/linux/linux-host-session.vala", 1),
+               ("src/darwin/darwin-host-session.vala", 1), ("src/windows/windows-host-session.vala", 1),
+               ("src/control-service.vala", 6), ("src/compiler/compiler.vala", 2)):
+    sub(CORE / _f, "BaseDBusHostSession", R_BASEDBUS, count=_n, label=f"BaseDBus @{_f}")
+sub(CORE / "src" / "linux" / "linux-host-session.vala", "SystemServerAgent", R_SYSAGENT,
+    count=5, label="SystemServerAgent 私有类改名")
+for _tok, _path in (("AgentSessionEntry", CORE / "src" / "control-service.vala"),
+                    ("BaseDBusHostSession", CORE / "src" / "compiler" / "compiler.vala"),
+                    ("SystemServerAgent", CORE / "src" / "linux" / "linux-host-session.vala")):
+    if _tok in _path.read_text(encoding="utf-8"):
+        sys.exit(f"[FAIL] {_tok} 改名不彻底")
+print(f"  [ok] batch5 改名完成（AgentSessionEntry/调度方法/WebService/BaseDBus/SysAgent）")
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)

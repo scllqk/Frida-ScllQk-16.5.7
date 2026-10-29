@@ -126,6 +126,13 @@ def build(explicit_seed):
             "msgtx": gen_root(rng, LEN_MEMFD, used),
             "portalcli": gen_root(rng, LEN_MEMFD, used),
             "helperbe": gen_root(rng, LEN_MEMFD, used),
+            # ★ 2026-10-29 batch5：控制面+web+dbus基类改名用（AgentSessionEntry/内部调度方法/
+            #   WebService/BaseDBusHostSession/SystemServerAgent）
+            "agententry": gen_root(rng, LEN_MEMFD, used),
+            "schedth": gen_root(rng, LEN_MEMFD, used),
+            "websvc": gen_root(rng, LEN_MEMFD, used),
+            "basedbus": gen_root(rng, LEN_MEMFD, used),
+            "sysagent": gen_root(rng, LEN_MEMFD, used),
         },
         # 产物级等长替换：值必须与原串等长，否则撑破 ELF（07 文档铁律）
         # ⚠️ "Frida/" 的替换目标必须与 roots.ua **同源** ——

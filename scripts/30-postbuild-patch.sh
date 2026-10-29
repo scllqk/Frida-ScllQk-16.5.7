@@ -172,6 +172,10 @@ if [ "$n4" != "0" ]; then echo "  ✗ batch3 改名未生效，残留 x$n4"; FAI
 # ★ 2026-10-29：5 个 agent/base 公有类随机化后派生符号应整体消失
 n5=$(strings -a scllqk-server | grep -cE 'frida_(base_agent_session_|agent_container_|agent_message_transmitter_|portal_client_|linux_helper_backend_)' || true)
 if [ "$n5" != "0" ]; then echo "  ✗ batch4 改名未生效，残留 x$n5"; FAIL=1; else echo "  ✓ batch4 派生符号已清零"; fi
+# 5i. batch5 gates：control_service_entry/schedule + web_service_schedule + base_dbus + system_server_agent 必须 0
+# ★ 2026-10-29：AgentSessionEntry/调度方法/WebService/BaseDBusHostSession/SystemServerAgent 改名后派生符号应整体消失
+n6=$(strings -a scllqk-server | grep -cE 'frida_(control_service_agent_session_entry_|control_service_schedule_on_frida_thread|web_service_schedule_|base_dbus_host_session_|system_server_agent_)' || true)
+if [ "$n6" != "0" ]; then echo "  ✗ batch5 改名未生效，残留 x$n6"; FAIL=1; else echo "  ✓ batch5 派生符号已清零"; fi
 
 if [ "$FAIL" != "0" ]; then
     echo "❌ 静态验证失败"
