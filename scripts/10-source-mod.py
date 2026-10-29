@@ -553,7 +553,7 @@ print(f"  [ok] 磁盘改名 {len(renames)} 个文件")
 changed.append(("磁盘文件名对齐", "(多处)", len(renames)))
 
 # ---------------------------------------------------------------------------
-print("==> [12/13] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
+print("==> [12/14] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
 # 线程名拟态：优先复用宿主进程里已有的"看起来正常"的线程名，
 # 让注入后的 /proc/<pid>/task/*/comm 与原生 App 线程无异。
 # 找不到合适候选时退回 fallback（随机词根）。
@@ -868,7 +868,7 @@ else:
 
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-print("==> [13/13] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
+print("==> [13/14] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
 # ★ 2026-10 CI 实测残留根因：
 #   compat/build.py 编译 arch-support（arm/arm64 变体）时，走
 #   grab_subprojects_from_parent()：
@@ -897,6 +897,31 @@ else:
     print(f"  [--] {gum_link.relative_to(TREE)} 已存在（真实目录）")
 
 # ---------------------------------------------------------------------------
+print("==> [14/14] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
+# ★ 2026-10-29：静态差分（官版1022条 vs 深版362条）发现 76 个 Vala 生成的 C 符号串
+#   （如 frida_linux_helper_service_real_kill_co）躺在 .text/.rodata，明文可见。
+#   dynsym 零导出（pyelftools 实锤 252 个里 0 个 frida/gum），strip 已做——
+#   这些是编译器随函数体发出的名字串；entry/SELinux 5 处源码改名已验证消失。
+#   本组先动最大的簇：LinuxHelperService（~30 个派生符号），单文件 3 处字面替换。
+#   类名派生：C + R_HELPER 首字母大写（Vala 类名须大写开头，每版随机）。
+#   安全边界：只动类名+构造名；方法名/接口 LinuxRemoteHelper 不动（D-Bus 契约面）。
+SVC_CLS = "C" + R_HELPER.capitalize()
+sub(CORE / "src" / "linux" / "frida-helper-service.vala",
+    "public class LinuxHelperService : Object, LinuxRemoteHelper {",
+    f"public class {SVC_CLS} : Object, LinuxRemoteHelper {{",
+    label="HelperService 类声明改名")
+sub(CORE / "src" / "linux" / "frida-helper-service.vala",
+    "var service = new LinuxHelperService (parent_address);",
+    f"var service = new {SVC_CLS} (parent_address);",
+    label="HelperService 实例化改名")
+sub(CORE / "src" / "linux" / "frida-helper-service.vala",
+    "public LinuxHelperService (string parent_address) {",
+    f"public {SVC_CLS} (string parent_address) {{",
+    label="HelperService 构造函数改名")
+_svc_s = (CORE / "src" / "linux" / "frida-helper-service.vala").read_text(encoding="utf-8")
+if "LinuxHelperService" in _svc_s:
+    sys.exit("[FAIL] LinuxHelperService 改名不彻底，仍有残留")
+print(f"  [ok] LinuxHelperService -> {SVC_CLS}（3 处）")
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)

@@ -155,6 +155,10 @@ done
 # 5d. gdbus 词边界残留允许（符号名），但独立串必须 0
 n=$(strings -a scllqk-server | grep -cE '(^|[^A-Za-z0-9_])gdbus([^A-Za-z0-9_]|$)' || true)
 echo "  [info] gdbus 词边界命中（符号+路径属预期）: $n"
+# 5e. Vala 私有类改名实验 gates：frida_linux_helper_service_* 符号串必须 0
+# ★ 2026-10-29：LinuxHelperService 类名随机化后，其派生 C 符号串应整体消失
+n2=$(strings -a scllqk-server | grep -c 'frida_linux_helper_service_' || true)
+if [ "$n2" != "0" ]; then echo "  ✗ Vala 类改名未生效，残留 frida_linux_helper_service_* x$n2"; FAIL=1; else echo "  ✓ frida_linux_helper_service_* 已清零"; fi
 
 if [ "$FAIL" != "0" ]; then
     echo "❌ 静态验证失败"
