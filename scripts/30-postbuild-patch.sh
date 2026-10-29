@@ -111,7 +111,13 @@ import json, subprocess, sys
 d = json.load(open(sys.argv[1]))
 r = d["roots"]
 checks = [
-    ("memfd 名", r["memfd"]),
+    # ★ 2026-10-29 P3：memfd 4 flavor 独立词根（无横杠/数字），逐个查存在
+    ("memfd 名 32", r["memfd32"]),
+    ("memfd 名 64", r["memfd64"]),
+    ("memfd 名 emulated-arm", r["emuarm"]),
+    ("memfd 名 emulated-arm64", r["emuarm64"]),
+    ("helper 临时名 32", r["hlp32"]),
+    ("helper 临时名 64", r["hlp64"]),
     ("selinux label", r["label"] + "_memfd"),
     ("socket 前缀", "/" + r["socket"] + "-"),
     ("D-Bus 目录", "re." + r["socket"] + ".server"),
@@ -131,6 +137,15 @@ for name, needle in checks:
         fail = True
     else:
         print(f"  ✓ {name}: {needle}")
+# ★ 2026-10-29 P3 防倒退：独立词根后不得再挂 -数字（旧 <root>-<arch> 链残留即中）
+#   SONAME 的 -raw 后缀无数字，不在此列，故只查 -\d
+import re
+for key in ("memfd32", "memfd64", "emuarm", "emuarm64", "hlp32", "hlp64"):
+    if re.search(re.escape(r[key]) + r"-\d", blob):
+        print(f"  ✗ 词根 {key}={r[key]} 后仍带 -数字（旧命名链残留）")
+        fail = True
+    else:
+        print(f"  ✓ 词根 {key} 后无 -数字")
 sys.exit(1 if fail else 0)
 PY
 # 5c. ELF 完整性（file 不报错）

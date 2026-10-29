@@ -41,7 +41,10 @@ if not (TREE / "meson.build").exists():
 IDENT = json.loads(Path(args.identity).read_text(encoding="utf-8"))
 ROOTS = IDENT["roots"]
 R_THREAD = ROOTS["thread"]
-R_MEMFD = ROOTS["memfd"]
+# ★ 2026-10-29 P3：memfd 无横杠/数字（4 flavor 独立完整词根）+ helper 临时名独立随机
+R_A32, R_A64 = ROOTS["memfd32"], ROOTS["memfd64"]
+R_EA, R_EB = ROOTS["emuarm"], ROOTS["emuarm64"]
+R_H32, R_H64 = ROOTS["hlp32"], ROOTS["hlp64"]
 R_GADGET = ROOTS["gadget"]
 R_HELPER = ROOTS["helper"]
 R_LABEL = ROOTS["label"]
@@ -302,69 +305,57 @@ for js, n_expect in [(GUM / "bindings" / "gumjs" / "runtime" / "worker.js", 2),
     print(f"  [ok] {js.name:<42} join 防折叠 x{n}")
 
 # ---------------------------------------------------------------------------
-print("==> [6/12] memfd / agent 资源名（去掉 -agent- / .so / 架构数字三个模式特征）")
-# ★ 2026-10 修正：原实现产出 memfd:scllqk-64.so —— "-64.so" 本身就是模式特征
-#   （检测方一条 `/memfd:.*-\d+\.so` 正则即命中）。现在 memfd 名**完全不带 .so
-#   后缀与架构数字**，只剩一个随机词根 + 架构标记。
-#
-#   命名链（三处必须同步，否则资源查找失败 → NOT_SUPPORTED 崩）：
-#     PathTemplate("frida-agent-<arch>.so")   → PathTemplate("<memfd>-<arch>")
-#     AgentResource("frida-agent-arm.so")     → AgentResource("<memfd>-arm")
-#     AgentResource("frida-agent-arm64.so")   → AgentResource("<memfd>-arm64")
-#     emulated 分支 name = "frida-agent-arm.so" → name = "<memfd>-arm"
-#     embed-agent.py 资源名 frida-agent-{flavor}.so → <memfd>-{flavor}
-#   ⚠️ 展开对齐：name_template.expand("64") == "<memfd>-64"
-#      AgentResource.name 必须**正好**等于它（first_match 按名匹配）
-#      → embed-agent.py 产出的资源名也必须是 "<memfd>-64"（不是 .so）
+print("==> [6/12] memfd / agent 资源名（4 flavor 独立词根，无横杠/数字/.so）")
+# ★ 2026-10-29 P3：旧方案 PathTemplate("<memfd>-<arch>") 展开必带 -32/-64，
+#   真机内存扫实锤 /memfd:jczvpez-64（正则 /memfd:.*-\d+ 即中）。
+#   新方案：4 个 flavor 各配独立完整词根；AgentDescriptor 模板退化为纯占位符
+#   "<arch>"（expand 时整体替换，不再拼接任何后缀）。
+#   命名链（必须同步，否则 first_match 找不到 → NOT_SUPPORTED 崩）：
+#     构造器 expand("R32")/expand("R64") ＝ 调用点映射 ("64"→R64,"32"→R32)
+#     ＝ embed-agent.py IDENTITY-MAP ＝ blob 函数 get_<root>_blob（派生规则不变）
+#   ⚠️ arch_name 本体仍是 "32"/"64"（Config file 模板还要用它），memfd 分支单独映射。
 lhs = CORE / "src" / "linux" / "linux-host-session.vala"
-MEMFD = R_MEMFD
-# ⚠️ blob 函数名由**资源文件名派生**（tools/resource-compiler.vala:533
-#    identifier_from_filename：'-' 与 '.' → '_'，转小写）：
-#       资源名 "frida-agent-64.so" → identifier "frida_agent_64_so"
-#       → 函数 get_frida_agent_64_so_blob
-#    所以资源名改成 "<memfd>-64" 后，函数名必须同步变成 get_<memfd>_64_blob
-#    （少了 _so）—— 否则 vala 编译报 "The name `get_..._blob' does not exist"。
-BLOB32 = f"get_{MEMFD}_32_blob"
-BLOB64 = f"get_{MEMFD}_64_blob"
-BLOB_ARM = f"get_{MEMFD}_arm_blob"
-BLOB_ARM64 = f"get_{MEMFD}_arm64_blob"
+BLOB32 = f"get_{R_A32}_blob"
+BLOB64 = f"get_{R_A64}_blob"
+BLOB_EA = f"get_{R_EA}_blob"
+BLOB_EB = f"get_{R_EB}_blob"
 sub(lhs, 'Frida.Data.Agent.get_frida_agent_32_so_blob ()', f'Frida.Data.Agent.{BLOB32} ()',
     label="blob 函数名 32")
 sub(lhs, 'Frida.Data.Agent.get_frida_agent_64_so_blob ()', f'Frida.Data.Agent.{BLOB64} ()',
     label="blob 函数名 64")
-sub(lhs, 'get_frida_agent_arm_so_blob ()', f'{BLOB_ARM} ()', label="blob 函数名 arm")
-sub(lhs, 'get_frida_agent_arm64_so_blob ()', f'{BLOB_ARM64} ()', label="blob 函数名 arm64")
-sub(lhs, 'PathTemplate ("frida-agent-<arch>.so")', f'PathTemplate ("{MEMFD}-<arch>")',
-    label="PathTemplate 去 -agent-/.so/架构数字")
-sub(lhs, 'new AgentResource ("frida-agent-arm.so"', f'new AgentResource ("{MEMFD}-arm"',
-    label="AgentResource arm")
-sub(lhs, 'new AgentResource ("frida-agent-arm64.so"', f'new AgentResource ("{MEMFD}-arm64"',
-    label="AgentResource arm64")
-sub(lhs, 'name = "frida-agent-arm.so";', f'name = "{MEMFD}-arm";', label="emulated 分支 arm")
-sub(lhs, 'name = "frida-agent-arm64.so";', f'name = "{MEMFD}-arm64";', label="emulated 分支 arm64")
-# embed-agent.py：linux/android 分支的资源文件名（去掉 .so，与 AgentResource.name 对齐）
-sub(CORE / "src" / "embed-agent.py", 'f"frida-agent-{flavor}.so"', f'f"{MEMFD}-{{flavor}}"',
-    label="embed-agent.py 资源名去 .so")
-# 其他平台 host-session 的 blob 函数名
-# ⚠️ 同样按派生规则：资源名 "<memfd>-<flavor>" → get_<memfd>_<flavor>_blob
-#    （flavor: 32 / 64 / arm / arm64；无 _so 后缀）
-for f in (CORE / "src").rglob("*-host-session.vala"):
-    s = f.read_text(encoding="utf-8")
-    n = 0
-    for flavor in ("32", "64", "arm", "arm64"):
-        old = f"get_frida_agent_{flavor}_so_blob"
-        if old in s:
-            n += s.count(old)
-            s = s.replace(old, f"get_{MEMFD}_{flavor}_blob")
-    if n:
-        f.write_text(s, encoding="utf-8")
-        changed.append((f.name + " blob 引用", str(f.relative_to(TREE)), n))
-        print(f"  [ok] {f.name:<42} get_frida_agent_* x{n}")
+sub(lhs, 'get_frida_agent_arm_so_blob ()', f'{BLOB_EA} ()', label="blob 函数名 arm")
+sub(lhs, 'get_frida_agent_arm64_so_blob ()', f'{BLOB_EB} ()', label="blob 函数名 arm64")
+sub(lhs, 'PathTemplate ("frida-agent-<arch>.so")', 'PathTemplate ("<arch>")',
+    label="PathTemplate 退化为纯占位符")
+sub(lhs, 'new AgentResource ("frida-agent-arm.so"', f'new AgentResource ("{R_EA}"',
+    label="AgentResource arm→独立词根")
+sub(lhs, 'new AgentResource ("frida-agent-arm64.so"', f'new AgentResource ("{R_EB}"',
+    label="AgentResource arm64→独立词根")
+sub(lhs, 'name = "frida-agent-arm.so";', f'name = "{R_EA}";', label="emulated 分支 arm")
+sub(lhs, 'name = "frida-agent-arm64.so";', f'name = "{R_EB}";', label="emulated 分支 arm64")
+sub(lhs, 'string agent_name = agent.name_template.expand (arch_name);',
+    f'string agent_name = agent.name_template.expand ((arch_name == "64") ? "{R_A64}" : "{R_A32}");',
+    label="memfd 分支名直选独立词根")
+# 构造器在 linjector.vala（linux 独享，windows 有自己的 copy，可放心改字面量）
+linj = CORE / "src" / "linux" / "linjector.vala"
+sub(linj, 'name_template.expand ("32")', f'name_template.expand ("{R_A32}")',
+    label="构造器 32→独立词根")
+sub(linj, 'name_template.expand ("64")', f'name_template.expand ("{R_A64}")',
+    label="构造器 64→独立词根")
+sub(linj, 'string name = agent.name_template.expand (arch_name);',
+    f'string name = agent.name_template.expand ((arch_name == "64") ? "{R_A64}" : "{R_A32}");',
+    label="注入路径名直选独立词根")
+# embed-agent.py：linux/android 分支改 flavor→词根映射（IDENTITY-MAP 供 VERIFY 解析）
+sub(CORE / "src" / "embed-agent.py", 'f"frida-agent-{flavor}.so"',
+    f'{{"32": "{R_A32}", "64": "{R_A64}", "arm": "{R_EA}", "arm64": "{R_EB}"}}[flavor]  # IDENTITY-MAP(agent)',
+    label="embed-agent.py flavor→词根映射")
+# 其他平台 host-session 的 blob 引用保持原样（它们的 embed 资源名没动，动了反而错；
+# 上游 windows/darwin 在本构建（android）中不参与编译）。
 # compat/build.py：emulated agent 归档进 arch-support 包的资源名（必须同步）
 build_py = CORE / "compat" / "build.py"
-sub(build_py, 'name="frida-agent-arm.so"', f'name="{MEMFD}-arm"',
+sub(build_py, 'name="frida-agent-arm.so"', f'name="{R_EA}"',
     label="build.py emulated arm 资源名")
-sub(build_py, 'name="frida-agent-arm64.so"', f'name="{MEMFD}-arm64"',
+sub(build_py, 'name="frida-agent-arm64.so"', f'name="{R_EB}"',
     label="build.py emulated arm64 资源名")
 
 # ---------------------------------------------------------------------------
@@ -389,11 +380,13 @@ sub(CORE / "src" / "linux" / "frida-helper-backend.vala", '"/frida-" + Uuid.stri
     f'"/{R_SOCKET}-" + Uuid.string_random ()', label="helper-backend fallback address")
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", '"/frida-" + Uuid.string_random ()',
     f'"/{R_SOCKET}-" + Uuid.string_random ()', label="helper-process socket_path")
-# helper 临时文件名（运行时可见）
+# helper 临时文件名（运行时可见的 temp 文件 + 进程名）
+# ★ 2026-10-29 P3：旧实现硬编码 "scllqk-helper-32/64" —— 二进制里明文 scllqk，
+#   ps/maps 也可见。改独立完整词根（无后缀）。
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", 'make_temporary_helper ("frida-helper-32", blob32.data)',
-    'make_temporary_helper ("scllqk-helper-32", blob32.data)', label="helper-32 临时名")
+    f'make_temporary_helper ("{R_H32}", blob32.data)', label="helper-32 临时名→独立词根")
 sub(CORE / "src" / "linux" / "frida-helper-process.vala", 'make_temporary_helper ("frida-helper-64", blob64.data)',
-    'make_temporary_helper ("scllqk-helper-64", blob64.data)', label="helper-64 临时名")
+    f'make_temporary_helper ("{R_H64}", blob64.data)', label="helper-64 临时名→独立词根")
 # ★ 2026-10 零残留：helper 的 **embed 资源名**也会进产物
 #   （resource-compiler 用 identifier_from_filename(资源名) 生成符号名，
 #    资源名本身也进 .gresource）→ 产物里出现 "frida-helper-64" / "frida-helper-32"
@@ -449,10 +442,10 @@ print("==> [10/12] SONAME / 库名去 agent-raw 模式特征")
 #   随机化只作用于**产物文件名 / SONAME**（output: 与 shared_library 的第一个参数），
 #   那才是会出现在 /proc/<pid>/maps 与 dl_iterate_phdr 里的东西。
 sub(CORE / "lib" / "agent" / "meson.build", "shared_library('frida-agent-raw', agent_sources,",
-    f"shared_library('{MEMFD}-raw', agent_sources,", label="agent SONAME 去 agent-raw")
+    f"shared_library('{R_A64}-raw', agent_sources,", label="agent SONAME 去 agent-raw")
 # modulated_agent 的输出文件名（产物名，不是 target 名）
 sub(CORE / "lib" / "agent" / "meson.build", "output: 'libfrida-agent-modulated' + shlib_suffix,",
-    f"output: 'lib{MEMFD}-modulated' + shlib_suffix,", label="modulated 输出名")
+    f"output: 'lib{R_A64}-modulated' + shlib_suffix,", label="modulated 输出名")
 # gadget 同理（gadget 也是注入进目标进程的库，SONAME 同样会出现在 maps 里）
 # ⚠️ 用**另一个**随机词根 —— agent 与 gadget 的 SONAME 不能相同
 #    （同名 SONAME 会让链接器/加载器产生歧义）
@@ -950,28 +943,49 @@ for mb_path, target_snippet, const_name in target_checks:
 #   "The name `get_..._blob' does not exist in the context of `Frida.Data.Agent'"。
 #   这里从 embed-agent.py 的实际资源名反推期望函数名，与调用点比对。
 print("==> VERIFY 3: blob 函数名与 embed 资源名一致性")
-# agent（linux/android 分支：priv_dir / f"<prefix>{flavor}"）
+# ★ 2026-10-29 P3：linux/android 资源名不再是 f"<prefix>{flavor}" 模板，
+#   而是 IDENTITY-MAP 映射的 4 个独立词根。直接解析映射表并与 identity.json 对照
+#   （单一真源），再反推 blob 函数名逐个核对。
 embed_py = (CORE / "src" / "embed-agent.py").read_text(encoding="utf-8")
-m = re.search(r'embedded_agent = priv_dir / f"([^"{]+)\{flavor\}"', embed_py)
+m = re.search(r'\{"32":\s*"([a-z]+)",\s*"64":\s*"([a-z]+)",\s*"arm":\s*"([a-z]+)",\s*"arm64":\s*"([a-z]+)"\}\[flavor\]\s*# IDENTITY-MAP\(agent\)',
+              embed_py)
 if m is None:
-    sys.exit("[FAIL] embed-agent.py: 找不到 linux/android 资源名模板 —— "
-             "无法校验 blob 函数名")
-resource_prefix = m.group(1)
+    sys.exit("[FAIL] embed-agent.py: 找不到 IDENTITY-MAP(agent) 映射 —— "
+             "flavor→词根映射丢失")
+flavor_roots = {"32": m.group(1), "64": m.group(2), "arm": m.group(3), "arm64": m.group(4)}
+for flav, key in (("32", "memfd32"), ("64", "memfd64"),
+                  ("arm", "emuarm"), ("arm64", "emuarm64")):
+    if flavor_roots[flav] != ROOTS[key]:
+        sys.exit(f"[FAIL] IDENTITY-MAP 与 identity.json 不一致：flavor {flav} "
+                 f"映射到 {flavor_roots[flav]!r}，但 identity.json[{key}]={ROOTS[key]!r}")
+    print(f"  [ok] flavor {flav:<6} → {flavor_roots[flav]}（与 identity.json 一致）")
 lhs_s = (CORE / "src" / "linux" / "linux-host-session.vala").read_text(encoding="utf-8")
-for flavor in ("32", "64", "arm", "arm64"):
-    resource_name = f"{resource_prefix}{flavor}"
-    expected_identifier = resource_name.replace("-", "_").replace(".", "_").lower()
-    expected_fn = f"get_{expected_identifier}_blob"
+for flav, root in sorted(flavor_roots.items()):
+    expected_fn = f"get_{root}_blob"
     if expected_fn not in lhs_s:
-        sys.exit(f"[FAIL] blob 函数名不一致：资源名 {resource_name!r} 应派生 "
+        sys.exit(f"[FAIL] blob 函数名不一致：资源名 {root!r} 应派生 "
                  f"{expected_fn}()，但 linux-host-session.vala 里找不到")
-    print(f"  [ok] 资源 {resource_name:<20} → {expected_fn}()")
-# 反向：不得残留旧的 frida_agent blob 引用
+    print(f"  [ok] 资源 {root:<20} → {expected_fn}()")
+# 构造器 + 调用点映射必须与同一套词根一致
+linj_s = (CORE / "src" / "linux" / "linjector.vala").read_text(encoding="utf-8")
+for lit, root in (("32", flavor_roots["32"]), ("64", flavor_roots["64"])):
+    if f'name_template.expand ("{root}")' not in linj_s:
+        sys.exit(f"[FAIL] 构造器 expand 与映射不一致：期望 expand(\"{root}\")（flavor {lit}）")
+print("  [ok] 构造器 expand 与 IDENTITY-MAP 一致")
+if f'(arch_name == "64") ? "{flavor_roots["64"]}" : "{flavor_roots["32"]}"' not in lhs_s:
+    sys.exit("[FAIL] linux-host-session 调用点映射与 IDENTITY-MAP 不一致")
+if f'(arch_name == "64") ? "{flavor_roots["64"]}" : "{flavor_roots["32"]}"' not in linj_s:
+    sys.exit("[FAIL] linjector 注入路径映射与 IDENTITY-MAP 不一致")
+print("  [ok] 两处调用点映射与 IDENTITY-MAP 一致")
+# 反向：不得残留旧方案引用
 if "get_frida_agent_" in lhs_s:
     sys.exit("[FAIL] linux-host-session.vala 仍残留 get_frida_agent_* 引用")
 if "get_scllqk_agent_" in lhs_s:
     sys.exit("[FAIL] linux-host-session.vala 仍残留 get_scllqk_agent_* 引用"
-             "（那是上一版的命名，与当前资源名不同步）")
+             "（上一版的命名，与当前资源名不同步）")
+if "<arch>" not in lhs_s or 'PathTemplate ("<arch>")' not in lhs_s:
+    sys.exit("[FAIL] PathTemplate 未退化为纯占位符")
+print("  [ok] 旧命名无残留，模板为纯占位符")
 
 # helper（linux 分支：priv_dir / "frida-helper-64" / "-32"）
 # ⚠️ 第 11 组已把 frida-helper-process.vala 改名为 scllqk-helper-process.vala ——
@@ -1013,6 +1027,10 @@ for emb_file, label in ((CORE / "src" / "embed-agent.py", "agent"),
     text = emb_file.read_text(encoding="utf-8")
     # 收集所有 priv_dir / "<name>" 形式的资源名（含 {flavor}/{arch} 占位）
     resource_names = set(re.findall(r'priv_dir / f?"([^"]+)"', text))
+    # ★ 2026-10-29 P3：IDENTITY-MAP 映射的独立词根（不在 priv_dir / "..." 字面量里）
+    for mm in re.finditer(r'# IDENTITY-MAP\((\w+)\)', text):
+        for root in re.findall(r'"([a-z]{5,})"', text[max(0, mm.start() - 300):mm.start()]):
+            resource_names.add(root)
     for rn in sorted(resource_names):
         identifier = rn.replace("-", "_").replace(".", "_").lower()
         expected_fn = f"get_{identifier}_blob"

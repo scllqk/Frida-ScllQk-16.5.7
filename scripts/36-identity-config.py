@@ -92,7 +92,17 @@ def build(explicit_seed):
         "seed": seed,
         "roots": {
             "thread": gen_root(rng, LEN_THREAD, used),
-            "memfd": gen_root(rng, LEN_MEMFD, used),
+            # ★ 2026-10-29 P3：memfd 名去掉 -<arch> 数字后缀。
+            #   旧方案 PathTemplate("<memfd>-<arch>") 展开必带 -32/-64，
+            #   正则 /memfd:.*-\d+ 即中。新方案 4 个 flavor 各配独立完整词根
+            #   （无横杠、无数字、无 .so），AgentDescriptor 模板退化为纯占位符。
+            "memfd32": gen_root(rng, LEN_MEMFD, used),
+            "memfd64": gen_root(rng, LEN_MEMFD, used),
+            "emuarm": gen_root(rng, LEN_MEMFD, used),
+            "emuarm64": gen_root(rng, LEN_MEMFD, used),
+            # helper 临时文件名（旧实现硬编码 scllqk-helper-32/64）同样独立随机
+            "hlp32": gen_root(rng, LEN_MEMFD, used),
+            "hlp64": gen_root(rng, LEN_MEMFD, used),
             "label": gen_root(rng, LEN_LABEL, used),
             "socket": gen_root(rng, LEN_SOCKET, used),
             "ua": gen_root(rng, LEN_UA, used),
