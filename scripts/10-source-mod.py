@@ -88,10 +88,12 @@ for k, v in sorted(ROOTS.items()):
     print(f"  {k:8s} = {v}")
 
 # ---------------------------------------------------------------------------
-print("==> [1/12] 入口符号 frida_agent_main -> <entry>_agent_main")
-# 入口符号走**源码级**改名（不能二进制等长替换 —— DT_GNU_HASH 不重算，
-# dlsym 永远失败）。长度不受限。
-ENTRY = f"{R_ENTRY}_agent_main"
+print("==> [1/12] 入口符号 frida_agent_main -> <entry>_main")
+# ★ 2026-10-29 深度轮：旧方案 "<entry>_agent_main" 的 "_agent_main" 是跨版本固定后缀，
+#   strstr 即中。入口符号必须 dlsym 到（.dynsym 可见），藏不住名字，只能做到每版全随机。
+#   入口符号走**源码级**改名（不能二进制等长替换 —— DT_GNU_HASH 不重算，
+#   dlsym 永远失败）。长度不受限。
+ENTRY = f"{R_ENTRY}_main"
 sub(CORE / "src" / "linux" / "linux-host-session.vala",
     'string entrypoint = "frida_agent_main";',
     f'string entrypoint = "{ENTRY}";', label="server entrypoint (linux)")
@@ -402,16 +404,30 @@ sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-{missing_arch}.exe"', f'f"
     label="embed-helper.py windows missing 资源名")
 sub(CORE / "src" / "embed-helper.py", '"frida-helper"', f'"{HELPER}"',
     label="embed-helper.py darwin 资源名")
-sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-64"', f'f"{HELPER}-64"',
-    label="embed-helper.py linux 64 资源名")
-sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-32"', f'f"{HELPER}-32"',
-    label="embed-helper.py linux 32 资源名")
-# blob 函数名同步（按 flavor 逐个改，覆盖 linux/darwin/windows 三平台）
+# ★ 2026-10-29 深度轮：linux helper embed 资源名改完整词根（无 -数字后缀；
+#   旧 "{HELPER}-64" 的 -64 仍是静态模式）。IDENTITY-MAP 供 VERIFY 解析。
+sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-64"',
+    f'"{R_H64}"  # IDENTITY-MAP(helper)', label="embed-helper.py linux 64 资源名→独立词根")
+sub(CORE / "src" / "embed-helper.py", 'f"frida-helper-32"',
+    f'"{R_H32}"  # IDENTITY-MAP(helper)', label="embed-helper.py linux 32 资源名→独立词根")
+# blob 函数名同步
+# ★ 2026-10-29 深度轮：linux 文件改完整词根（embed 侧已是 IDENTITY-MAP 映射），
+#   其他平台（darwin/windows）保持 HELPER-前缀方案（它们的 embed 资源名没动）。
 for f in (CORE / "src").rglob("*-helper-process.vala"):
     s = f.read_text(encoding="utf-8")
     n = 0
-    for suffix in ("32", "64", "arm64_exe", "x86_64_exe", "x86_exe", ""):
-        old = f"get_frida_helper_{suffix}_blob" if suffix else "get_frida_helper_blob"
+    if f.name in ("frida-helper-process.vala", "scllqk-helper-process.vala") and \
+            (CORE / "src" / "linux" / f.name) == f:
+        # linux：32/64 用完整词根；其余后缀（本文件无）沿旧规则
+        for suffix, root in (("32", R_H32), ("64", R_H64)):
+            old = f"get_frida_helper_{suffix}_blob"
+            new = f"get_{root}_blob"
+            if old in s:
+                n += s.count(old)
+                s = s.replace(old, new)
+    else:
+        for suffix in ("32", "64", "arm64_exe", "x86_64_exe", "x86_exe", ""):
+            old = f"get_frida_helper_{suffix}_blob" if suffix else "get_frida_helper_blob"
         new = f"get_{HELPER}_{suffix}_blob" if suffix else f"get_{HELPER}_blob"
         if old in s:
             n += s.count(old)
@@ -441,8 +457,10 @@ print("==> [10/12] SONAME / 库名去 agent-raw 模式特征")
 #   "Can't invoke target `scllqk-agent`: target not found"（2026-10 CI 实测）。
 #   随机化只作用于**产物文件名 / SONAME**（output: 与 shared_library 的第一个参数），
 #   那才是会出现在 /proc/<pid>/maps 与 dl_iterate_phdr 里的东西。
+# ★ 2026-10-29 深度轮：-raw 后缀是跨版本固定串（lib<随机>-raw.so），有样本即写规则。
+#   SONAME 只用于 DT_NEEDED 解析（agent 走 memfd fd 加载，不靠它），直接裸词根。
 sub(CORE / "lib" / "agent" / "meson.build", "shared_library('frida-agent-raw', agent_sources,",
-    f"shared_library('{R_A64}-raw', agent_sources,", label="agent SONAME 去 agent-raw")
+    f"shared_library('{R_A64}', agent_sources,", label="agent SONAME 去 -raw 后缀")
 # modulated_agent 的输出文件名（产物名，不是 target 名）
 sub(CORE / "lib" / "agent" / "meson.build", "output: 'libfrida-agent-modulated' + shlib_suffix,",
     f"output: 'lib{R_A64}-modulated' + shlib_suffix,", label="modulated 输出名")
@@ -450,7 +468,7 @@ sub(CORE / "lib" / "agent" / "meson.build", "output: 'libfrida-agent-modulated' 
 # ⚠️ 用**另一个**随机词根 —— agent 与 gadget 的 SONAME 不能相同
 #    （同名 SONAME 会让链接器/加载器产生歧义）
 sub(CORE / "lib" / "gadget" / "meson.build", "shared_library('frida-gadget-raw', gadget_sources,",
-    f"shared_library('{R_GADGET}-raw', gadget_sources,", label="gadget SONAME 去 gadget-raw")
+    f"shared_library('{R_GADGET}', gadget_sources,", label="gadget SONAME 去 -raw 后缀")
 sub(CORE / "lib" / "gadget" / "meson.build", "output: 'libfrida-gadget-modulated' + shlib_suffix,",
     f"output: 'lib{R_GADGET}-gadget-modulated' + shlib_suffix,", label="gadget modulated 输出名")
 # ⚠️ custom_target 的第一个参数（target 名）保持不变 —— 它必须与
@@ -679,6 +697,24 @@ gum_thread_name_scan_existing (void)
   if (dir == NULL)
     return NULL;
 
+  /* Skip our own process name: at startup the only visible threads may be
+   * our own, and reusing our own comm just re-exposes the binary name
+   * (2026-10-29: server main thread picked up its own comm). */
+  gchar self_comm[64] = { 0, };
+  {
+    FILE * sf = fopen ("/proc/self/comm", "r");
+    if (sf != NULL)
+      {
+        if (fgets (self_comm, sizeof (self_comm), sf) != NULL)
+          {
+            gsize slen = strlen (self_comm);
+            while (slen > 0 && (self_comm[slen - 1] == '\n' || self_comm[slen - 1] == '\r'))
+              self_comm[--slen] = '\0';
+          }
+        fclose (sf);
+      }
+  }
+
   while ((ent = readdir (dir)) != NULL)
   {
     gchar path[512];
@@ -709,6 +745,9 @@ gum_thread_name_scan_existing (void)
         continue;
 
       if (gum_thread_name_is_blocked (buf))
+        continue;
+
+      if (self_comm[0] != '\0' && strcmp (buf, self_comm) == 0)
         continue;
 
       {
@@ -987,10 +1026,15 @@ if "<arch>" not in lhs_s or 'PathTemplate ("<arch>")' not in lhs_s:
     sys.exit("[FAIL] PathTemplate 未退化为纯占位符")
 print("  [ok] 旧命名无残留，模板为纯占位符")
 
-# helper（linux 分支：priv_dir / "frida-helper-64" / "-32"）
-# ⚠️ 第 11 组已把 frida-helper-process.vala 改名为 scllqk-helper-process.vala ——
+# helper（linux 分支：IDENTITY-MAP(helper) 映射的两个完整词根）
+# ★ 2026-10-29 深度轮：embed-helper.py linux 32/64 资源名已是完整词根（无 -数字）。
+#    ⚠️ 第 11 组已把 frida-helper-process.vala 改名为 scllqk-helper-process.vala ——
 #    这里按实际存在的文件名来读（两种都试）。
 embed_h_py = (CORE / "src" / "embed-helper.py").read_text(encoding="utf-8")
+hm = re.findall(r'priv_dir / "([a-z]{5,})"\s*# IDENTITY-MAP\(helper\)', embed_h_py)
+if sorted(hm) != sorted([R_H32, R_H64]):
+    sys.exit(f"[FAIL] embed-helper.py: IDENTITY-MAP(helper) 应为 [{R_H32}, {R_H64}]，实际 {hm}")
+print(f"  [ok] helper IDENTITY-MAP 与 identity.json 一致: {hm}")
 helper_process_path = None
 for cand in ("frida-helper-process.vala", "scllqk-helper-process.vala"):
     p = CORE / "src" / "linux" / cand
@@ -1000,18 +1044,14 @@ for cand in ("frida-helper-process.vala", "scllqk-helper-process.vala"):
 if helper_process_path is None:
     sys.exit("[FAIL] 找不到 frida-helper-process.vala / scllqk-helper-process.vala")
 helper_process_s = helper_process_path.read_text(encoding="utf-8")
-for flavor in ("32", "64"):
-    # 资源名可能是普通字符串或 f-string，两种都匹配
-    m = re.search(rf'embedded_helper_\w+ = priv_dir / f?"([^"]*-{flavor})"', embed_h_py)
-    if m is None:
-        sys.exit(f"[FAIL] embed-helper.py: 找不到 linux helper-{flavor} 资源名")
-    resource_name = m.group(1)
-    expected_identifier = resource_name.replace("-", "_").replace(".", "_").lower()
-    expected_fn = f"get_{expected_identifier}_blob"
+for root in (R_H32, R_H64):
+    expected_fn = f"get_{root}_blob"
     if expected_fn not in helper_process_s:
-        sys.exit(f"[FAIL] helper blob 函数名不一致：资源名 {resource_name!r} 应派生 "
-                 f"{expected_fn}()，但 frida-helper-process.vala 里找不到")
-    print(f"  [ok] 资源 {resource_name:<20} → {expected_fn}()")
+        sys.exit(f"[FAIL] helper blob 函数名不一致：资源名 {root!r} 应派生 "
+                 f"{expected_fn}()，但 helper-process.vala 里找不到")
+    if f'make_temporary_helper ("{root}"' not in helper_process_s:
+        sys.exit(f"[FAIL] helper 临时文件名未用独立词根 {root!r}")
+    print(f"  [ok] helper 资源 {root:<20} → {expected_fn}() + 临时名一致")
 
 # ★ VERIFY 4: 全平台 blob 函数名 ↔ embed 资源名一致性
 #   覆盖 windows/darwin/qnx/freebsd —— 它们的资源名保持原样，函数名也必须原样。
