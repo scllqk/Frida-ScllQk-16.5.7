@@ -164,6 +164,10 @@ if [ "$n2" != "0" ]; then echo "  ✗ Vala 类改名未生效，残留 frida_lin
 #   （裸 frida_server_ 不查：darwin policy-softener 那条是下一批，不在此列）
 n3=$(strings -a scllqk-server | grep -cE 'frida_server_(application_|environment_|on_log_message|run_application|main)' || true)
 if [ "$n3" != "0" ]; then echo "  ✗ Server 命名空间改名未生效，残留 x$n3"; FAIL=1; else echo "  ✓ frida_server_* 应用符号已清零"; fi
+# 5g. batch3 gates：agent_runner/inject_session/remote_call_builder/thread_suspend/unix_pipe/memory_file 必须 0
+# ★ 2026-10-29：Runner 等 4 私有类 + UnixPipe/MFD 命名空间随机化后派生符号应整体消失
+n4=$(strings -a scllqk-server | grep -cE 'frida_(agent_runner_|inject_session|remote_call_builder_|thread_suspend_scope_|unix_pipe|memory_file_descriptor_)' || true)
+if [ "$n4" != "0" ]; then echo "  ✗ batch3 改名未生效，残留 x$n4"; FAIL=1; else echo "  ✓ batch3 派生符号已清零"; fi
 
 if [ "$FAIL" != "0" ]; then
     echo "❌ 静态验证失败"

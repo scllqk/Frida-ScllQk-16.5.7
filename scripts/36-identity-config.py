@@ -112,6 +112,13 @@ def build(explicit_seed):
             "gdbus": gen_root(rng, LEN_GDBUS, used),
             "gadget": gen_root(rng, LEN_MEMFD, used),
             "helper": gen_root(rng, LEN_MEMFD, used),
+            # ★ 2026-10-29 batch3：agent/后端私有类+命名空间改名用（每类独立词根）
+            "runner": gen_root(rng, LEN_MEMFD, used),
+            "inject": gen_root(rng, LEN_MEMFD, used),
+            "rcb": gen_root(rng, LEN_MEMFD, used),
+            "susp": gen_root(rng, LEN_MEMFD, used),
+            "upipe": gen_root(rng, LEN_MEMFD, used),
+            "mfdns": gen_root(rng, LEN_MEMFD, used),
         },
         # 产物级等长替换：值必须与原串等长，否则撑破 ELF（07 文档铁律）
         # ⚠️ "Frida/" 的替换目标必须与 roots.ua **同源** ——

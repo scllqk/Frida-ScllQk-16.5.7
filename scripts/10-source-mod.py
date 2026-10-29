@@ -553,7 +553,7 @@ print(f"  [ok] 磁盘改名 {len(renames)} 个文件")
 changed.append(("磁盘文件名对齐", "(多处)", len(renames)))
 
 # ---------------------------------------------------------------------------
-print("==> [12/15] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
+print("==> [12/16] 新增 gum 线程名拟态实现（gum_thread_name_pick）")
 # 线程名拟态：优先复用宿主进程里已有的"看起来正常"的线程名，
 # 让注入后的 /proc/<pid>/task/*/comm 与原生 App 线程无异。
 # 找不到合适候选时退回 fallback（随机词根）。
@@ -868,7 +868,7 @@ else:
 
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-print("==> [13/15] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
+print("==> [13/16] arch-support 变体使用魔改后的 gum（消除 worktree 拉未魔改源码的残留）")
 # ★ 2026-10 CI 实测残留根因：
 #   compat/build.py 编译 arch-support（arm/arm64 变体）时，走
 #   grab_subprojects_from_parent()：
@@ -897,7 +897,7 @@ else:
     print(f"  [--] {gum_link.relative_to(TREE)} 已存在（真实目录）")
 
 # ---------------------------------------------------------------------------
-print("==> [14/15] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
+print("==> [14/16] Vala 私有类 LinuxHelperService 改名（剔除 frida_linux_helper_service_* 符号串）")
 # ★ 2026-10-29：静态差分（官版1022条 vs 深版362条）发现 76 个 Vala 生成的 C 符号串
 #   （如 frida_linux_helper_service_real_kill_co）躺在 .text/.rodata，明文可见。
 #   dynsym 零导出（pyelftools 实锤 252 个里 0 个 frida/gum），strip 已做——
@@ -934,7 +934,7 @@ if "LinuxHelperService" in _svc_s:
 print(f"  [ok] LinuxHelperService -> {SVC_CLS}（3 处）")
 
 # ---------------------------------------------------------------------------
-print("==> [15/15] 命名空间 Frida.Server 随机化（剔除 frida_server_* 符号串×13）")
+print("==> [15/16] 命名空间 Frida.Server 随机化（剔除 frida_server_* 符号串×13）")
 # ★ 2026-10-29：server/server.vala 的 `namespace Frida.Server` 派生全部 frida_server_*：
 #   application×9 + main + on_log_message + run_application（dynsym 零导出仍明文躺 .text）。
 #   私有命名空间：外部 vala 零引用（全树 grep 仅声明处 1 命中）；C 胶水 5 处同步改名。
@@ -959,6 +959,48 @@ _srv_v = (CORE / "server" / "server.vala").read_text(encoding="utf-8")
 if "Frida.Server" in _srv_v:
     sys.exit("[FAIL] Frida.Server 命名空间改名不彻底")
 print(f"  [ok] Frida.Server -> Frida.{SRV_NS}（vala 1 处 + C胶水 4 符号）")
+
+# ---------------------------------------------------------------------------
+print("==> [16/16] agent/后端私有类+命名空间批量改名（再剔 9 符号串）")
+# ★ 2026-10-29 batch3：Runner（agent.vala 私有类）+ InjectSession/RemoteCallBuilder/
+#   ThreadSuspendScope（backend.vala 私有类）+ UnixPipe/MemoryFileDescriptor（私有命名空间）。
+#   外部引用已查：Runner/Agent.Runner、三个后端类、UnixPipe、MFD 限定引用各守在
+#   本文件或明确 4 文件内，无 D-Bus/公开 API 牵连。
+#   安全边界：namespace Frida.Agent 不动（frida_agent_main 入口锚点在第 1 组，
+#   动了会断链——留待核选项统一处理）。
+R_RUNNER = "R" + ROOTS["runner"].capitalize()
+R_INJECT = "I" + ROOTS["inject"].capitalize()
+R_RCB = "B" + ROOTS["rcb"].capitalize()
+R_SUSP = "T" + ROOTS["susp"].capitalize()
+R_UPIPE = "U" + ROOTS["upipe"].capitalize()
+R_MFDNS = "M" + ROOTS["mfdns"].capitalize()
+sub(CORE / "lib" / "agent" / "agent.vala", "Runner", R_RUNNER,
+    label="Runner 私有类改名")
+sub(CORE / "src" / "linux" / "frida-helper-backend.vala", "InjectSession", R_INJECT,
+    label="InjectSession 私有类改名")
+sub(CORE / "src" / "linux" / "frida-helper-backend.vala", "RemoteCallBuilder", R_RCB,
+    label="RemoteCallBuilder 私有类改名")
+sub(CORE / "src" / "linux" / "frida-helper-backend.vala", "ThreadSuspendScope", R_SUSP,
+    label="ThreadSuspendScope 私有类改名")
+sub(CORE / "lib" / "pipe" / "pipe.vala", "UnixPipe", R_UPIPE,
+    label="UnixPipe 命名空间改名")
+for _f in ("linjector.vala", "linux-host-session.vala", "frida-helper-process.vala",
+           "frida-helper-backend.vala"):
+    _done = False
+    for _cand in (_f, _f.replace("frida-helper-", "scllqk-helper-")):
+        _p = CORE / "src" / "linux" / _cand
+        if _p.exists():
+            sub(_p, "MemoryFileDescriptor", R_MFDNS, label=f"MFD 命名空间改名 @{_cand}")
+            _done = True
+            break
+    if not _done:
+        sys.exit(f"[FAIL] MFD 改名：{_f} 两种文件名都不存在")
+for _tok, _path in (("Runner", CORE / "lib" / "agent" / "agent.vala"),
+                    ("InjectSession", CORE / "src" / "linux" / "frida-helper-backend.vala"),
+                    ("UnixPipe", CORE / "lib" / "pipe" / "pipe.vala")):
+    if _tok in _path.read_text(encoding="utf-8"):
+        sys.exit(f"[FAIL] {_tok} 改名不彻底")
+print(f"  [ok] batch3 改名完成（Runner/InjectSession/RemoteCallBuilder/ThreadSuspendScope/UnixPipe/MFD）")
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)
