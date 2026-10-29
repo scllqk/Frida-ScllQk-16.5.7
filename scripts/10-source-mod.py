@@ -974,13 +974,23 @@ R_RCB = "B" + ROOTS["rcb"].capitalize()
 R_SUSP = "T" + ROOTS["susp"].capitalize()
 R_UPIPE = "U" + ROOTS["upipe"].capitalize()
 R_MFDNS = "M" + ROOTS["mfdns"].capitalize()
+# ⚠️ 第 11 组把 src/linux/frida-helper-*.vala 改名为 scllqk-helper-*.vala ——
+#    backend 路径动态解析（两种都试），下面 3 处 sub + MFD 循环共用。
+_HELPER_BACKEND = None
+for _cand in ("frida-helper-backend.vala", "scllqk-helper-backend.vala"):
+    _p = CORE / "src" / "linux" / _cand
+    if _p.exists():
+        _HELPER_BACKEND = _p
+        break
+if _HELPER_BACKEND is None:
+    sys.exit("[FAIL] 找不到 frida-helper-backend.vala / scllqk-helper-backend.vala")
 sub(CORE / "lib" / "agent" / "agent.vala", "Runner", R_RUNNER,
     label="Runner 私有类改名")
-sub(CORE / "src" / "linux" / "frida-helper-backend.vala", "InjectSession", R_INJECT,
+sub(_HELPER_BACKEND, "InjectSession", R_INJECT,
     label="InjectSession 私有类改名")
-sub(CORE / "src" / "linux" / "frida-helper-backend.vala", "RemoteCallBuilder", R_RCB,
+sub(_HELPER_BACKEND, "RemoteCallBuilder", R_RCB,
     label="RemoteCallBuilder 私有类改名")
-sub(CORE / "src" / "linux" / "frida-helper-backend.vala", "ThreadSuspendScope", R_SUSP,
+sub(_HELPER_BACKEND, "ThreadSuspendScope", R_SUSP,
     label="ThreadSuspendScope 私有类改名")
 sub(CORE / "lib" / "pipe" / "pipe.vala", "UnixPipe", R_UPIPE,
     label="UnixPipe 命名空间改名")
@@ -996,7 +1006,7 @@ for _f in ("linjector.vala", "linux-host-session.vala", "frida-helper-process.va
     if not _done:
         sys.exit(f"[FAIL] MFD 改名：{_f} 两种文件名都不存在")
 for _tok, _path in (("Runner", CORE / "lib" / "agent" / "agent.vala"),
-                    ("InjectSession", CORE / "src" / "linux" / "frida-helper-backend.vala"),
+                    ("InjectSession", _HELPER_BACKEND),
                     ("UnixPipe", CORE / "lib" / "pipe" / "pipe.vala")):
     if _tok in _path.read_text(encoding="utf-8"):
         sys.exit(f"[FAIL] {_tok} 改名不彻底")
