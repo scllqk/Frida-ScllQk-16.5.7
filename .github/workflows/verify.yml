@@ -61,6 +61,8 @@ jobs:
           gboolean g_once_init_enter (gsize *);
           void g_once_init_leave (gsize *, int);
           gsize g_strlcpy (gchar *, const gchar *, gsize);
+          gchar * g_strdup_printf (const gchar *, ...);
+          #define G_N_ELEMENTS(arr) (sizeof (arr) / sizeof ((arr)[0]))
           #endif
           EOF
           # gumdefs.h 替身：GUM_API 由 gumdefs.h 提供（与真构建一致）
