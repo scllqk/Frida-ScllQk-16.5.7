@@ -1143,6 +1143,12 @@ for _p in list((CORE / "src").rglob("*.vala")) + list((CORE / "lib").rglob("*.va
 print(f"  [ok] Promise 类改名 x{_n_prom}")
 if _n_prom < 259:
     sys.exit(f"[FAIL] Promise 改名：期望 ≥259 处，实际 {_n_prom} 处 —— 源码与 dry-run 不符？")
+# ★ 同组联动：src/api/generate.py 把 "public class Promise" 硬编码为内部类跳过
+#   （否则改名后的 public class <R><T> 走通用分支，正则 ^public (class|interface) (\w+)  取不到
+#   泛型名而崩，41007801833 实锤：AttributeError: 'NoneType' object has no attribute 'group'）。
+#   意图不变（仍是内部类跳过），只把锚名换成新名。
+sub(CORE / "src" / "api" / "generate.py", 'or stripped_line.startswith("public class Promise") \\',
+    f'or stripped_line.startswith("public class {R_PROMISE}") \\', count=1, label="generate.py 内部类跳过跟改")
 for _p in list((CORE / "src").rglob("*.vala")) + list((CORE / "lib").rglob("*.vala")):
     try:
         _s = _p.read_text(encoding="utf-8")
