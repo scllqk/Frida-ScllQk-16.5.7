@@ -176,6 +176,16 @@ if [ "$n5" != "0" ]; then echo "  ✗ batch4 改名未生效，残留 x$n5"; FAI
 # ★ 2026-10-29：AgentSessionEntry/调度方法/WebService/BaseDBusHostSession/SystemServerAgent 改名后派生符号应整体消失
 n6=$(strings -a scllqk-server | grep -cE 'frida_(control_service_agent_session_entry_|control_service_schedule_on_frida_thread|web_service_schedule_|base_dbus_host_session_|system_server_agent_)' || true)
 if [ "$n6" != "0" ]; then echo "  ✗ batch5 改名未生效，残留 x$n6"; FAIL=1; else echo "  ✓ batch5 派生符号已清零"; fi
+# 5j. batch6 gates：frida_agent_ 命名空间派生符号必须 0
+# ★ 2026-10-30：Frida.Agent 命名空间随机化后，frida_agent_<runner>_*（close_all_sessions_co/
+#   detach_and_steal_direct_dbus_connection 各×2）应整体消失。注意 darwin/linjector glue
+#   的 frida_agent_context_*/_descriptor_* 是另一族（非 android 产物），此处锚定 android 实测串。
+n7=$(strings -a scllqk-server | grep -c 'frida_agent_' || true)
+if [ "$n7" != "0" ]; then echo "  ✗ batch6-1 改名未生效，残留 frida_agent_ x$n7"; FAIL=1; else echo "  ✓ frida_agent_* 已清零"; fi
+# 5k. batch6 gates：协议文案 remote frida-server + frida_promise_impl_* 必须 0
+# ★ 2026-10-30：session.vala 报错文案改写 + Promise 类改名后，两串应整体消失
+n8=$(strings -a scllqk-server | grep -cE 'remote frida-server|frida_promise_impl_' || true)
+if [ "$n8" != "0" ]; then echo "  ✗ batch6-2/3 改名未生效，残留 x$n8"; FAIL=1; else echo "  ✓ 协议文案/promise 符号已清零"; fi
 
 if [ "$FAIL" != "0" ]; then
     echo "❌ 静态验证失败"

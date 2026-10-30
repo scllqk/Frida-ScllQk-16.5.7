@@ -133,6 +133,9 @@ def build(explicit_seed):
             "websvc": gen_root(rng, LEN_MEMFD, used),
             "basedbus": gen_root(rng, LEN_MEMFD, used),
             "sysagent": gen_root(rng, LEN_MEMFD, used),
+            # ★ 2026-10-30 batch6：Frida.Agent 命名空间 + 内部 Promise 泛型类改名用
+            "agentns": gen_root(rng, LEN_MEMFD, used),
+            "promise": gen_root(rng, LEN_MEMFD, used),
         },
         # 产物级等长替换：值必须与原串等长，否则撑破 ELF（07 文档铁律）
         # ⚠️ "Frida/" 的替换目标必须与 roots.ua **同源** ——

@@ -1085,6 +1085,60 @@ for _tok, _path in (("AgentSessionEntry", CORE / "src" / "control-service.vala")
     if _tok in _path.read_text(encoding="utf-8"):
         sys.exit(f"[FAIL] {_tok} 改名不彻底")
 print(f"  [ok] batch5 改名完成（AgentSessionEntry/调度方法/WebService/BaseDBus/SysAgent）")
+
+# ---------------------------------------------------------------------------
+print("==> [19/21] 命名空间 Frida.Agent 随机化（剔除 frida_agent_* 符号串×4）")
+# ★ 2026-10-30 batch6：lib/agent/agent.vala:1 唯一声明；全树无外部 Agent.X 引用
+#   （dry-run 实测 0），命名空间内短名引用随声明一起走，vala 编译即验。
+#   入口 ENTRY 用 [CCode cname] 硬定（第 1 组），不受命名空间改名影响。
+R_AGENTNS = "A" + ROOTS["agentns"].capitalize()
+sub(CORE / "lib" / "agent" / "agent.vala", "namespace Frida.Agent {",
+    f"namespace Frida.{R_AGENTNS} {{", count=1, label="Frida.Agent 命名空间改名")
+if "Frida.Agent" in (CORE / "lib" / "agent" / "agent.vala").read_text(encoding="utf-8"):
+    sys.exit("[FAIL] Frida.Agent 改名不彻底")
+print(f"  [ok] batch6-1 改名完成（Frida.Agent -> Frida.{R_AGENTNS}）")
+
+# ---------------------------------------------------------------------------
+print("==> [20/21] 协议错误文案去特征（剔除 remote frida-server×3）")
+# ★ 2026-10-30 batch6：lib/base/session.vala:1045 协议错误文案，仅版本不一致时
+#   展示给用户，无 wire/契约作用（Frida.Error.PROTOCOL 是代码引用，不动）。
+sub(CORE / "lib" / "base" / "session.vala",
+    '"Unable to communicate with remote frida-server; " +\n\t\t\t\t"please ensure that major versions match and that the remote Frida has the " +',
+    '"Unable to communicate with remote service endpoint; " +\n\t\t\t\t"please ensure that major versions match and that the remote end has the " +',
+    count=1, label="协议错误文案去特征")
+if "remote frida-server" in (CORE / "lib" / "base" / "session.vala").read_text(encoding="utf-8"):
+    sys.exit("[FAIL] 协议错误文案改名不彻底")
+print("  [ok] batch6-2 改名完成（remote frida-server）")
+
+# ---------------------------------------------------------------------------
+print("==> [21/21] 内部 Promise 泛型类改名（剔除 frida_promise_impl_*×2）")
+# ★ 2026-10-30 batch6：lib/base/promise.vala 公共泛型类（resolve/reject/wait_async）。
+#   全树 *.vala 里 Promise 仅此一义（dry-run 实测 263 处，无 PromiseFoo 变体；
+#   非 vala 零引用，不在 .symbols 导出表；gumjs JS 侧 Promise 不在此树，不动）。
+#   逐文件整词替换，注释里的一并走（VERIFY 整词扫描兜底）。
+R_PROMISE = "P" + ROOTS["promise"].capitalize()
+_n_prom = 0
+for _p in list((CORE / "src").rglob("*.vala")) + list((CORE / "lib").rglob("*.vala")):
+    try:
+        _s = _p.read_text(encoding="utf-8")
+    except Exception:
+        continue
+    _s2, _n = re.subn(r"\bPromise\b", R_PROMISE, _s)
+    if _n:
+        _p.write_text(_s2, encoding="utf-8")
+        changed.append((f"Promise 整词 @{_p.name}", str(_p.relative_to(TREE)), _n))
+        _n_prom += _n
+print(f"  [ok] Promise 类改名 x{_n_prom}")
+if _n_prom < 263:
+    sys.exit(f"[FAIL] Promise 改名：期望 ≥263 处，实际 {_n_prom} 处 —— 源码与 dry-run 不符？")
+for _p in list((CORE / "src").rglob("*.vala")) + list((CORE / "lib").rglob("*.vala")):
+    try:
+        _s = _p.read_text(encoding="utf-8")
+    except Exception:
+        continue
+    if re.search(r"\bPromise\b", _s):
+        sys.exit(f"[FAIL] Promise 改名不彻底 @ {_p.relative_to(TREE)}")
+print("  [ok] batch6-3 改名完成（Promise -> " + R_PROMISE + "）")
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
 checks = [
     # (文件 glob 相对 CORE/GUM, 禁止出现的串)
@@ -1098,6 +1152,10 @@ checks = [
      ["frida_memfd", "frida_file"]),
     # ★ 2026-10 新增：memfd 名不得再出现 .so 后缀 / 架构数字模式
     (["src/linux/linux-host-session.vala"], ['.so"', "-64.so", "-32.so"]),
+    # ★ 2026-10-30 batch6：Frida.Agent 命名空间 + 协议文案 + Promise 类改名残留检查
+    (["lib/agent/agent.vala"], ["Frida.Agent"]),
+    (["lib/base/session.vala"], ["remote frida-server"]),
+    (["lib/base/promise.vala", "src/host-session-service.vala"], ["Promise"]),
     # ★ 2026-10 新增：/ws 路径必须保持不动（客户端预编译硬编码）
     (["lib/base/socket.vala"], []),
 ]
@@ -1112,7 +1170,9 @@ for roots, patterns in checks:
                           "lib/base/rpc.vala", "src/frida-glue.c",
                           "src/linux/linux-host-session.vala",
                           "lib/selinux/patch.c", "src/linux/linjector.vala",
-                          "lib/pipe/pipe.vala"):
+                          "lib/pipe/pipe.vala", "lib/agent/agent.vala",
+                          "lib/base/session.vala", "lib/base/promise.vala",
+                          "src/host-session-service.vala"):
                 scan_root = [CORE / root]
             else:
                 scan_root = [GUM / root]
