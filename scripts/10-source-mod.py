@@ -1094,6 +1094,17 @@ print("==> [19/21] 命名空间 Frida.Agent 随机化（剔除 frida_agent_* 符
 R_AGENTNS = "A" + ROOTS["agentns"].capitalize()
 sub(CORE / "lib" / "agent" / "agent.vala", "namespace Frida.Agent {",
     f"namespace Frida.{R_AGENTNS} {{", count=1, label="Frida.Agent 命名空间改名")
+# ★ 同组联动：agent-glue.c 直接引用了该命名空间生成的 C 符号（第 1 组只管了 main）。
+#   全树仅此一文件引用（dry-run 实测），4 处各 x1，一并跟改，否则 C 编译挂
+#   （41007034785 实锤：FridaAgentBridgeState/_frida_agent_on_pending_thread_garbage 未声明）。
+sub(CORE / "lib" / "agent" / "agent-glue.c", "FridaAgentBridgeState",
+    f"Frida{R_AGENTNS}BridgeState", count=1, label="glue BridgeState 跟改")
+sub(CORE / "lib" / "agent" / "agent-glue.c", "_frida_agent_environment_init",
+    f"_frida_{R_AGENTNS.lower()}_environment_init", count=1, label="glue env_init 跟改")
+sub(CORE / "lib" / "agent" / "agent-glue.c", "_frida_agent_environment_deinit",
+    f"_frida_{R_AGENTNS.lower()}_environment_deinit", count=1, label="glue env_deinit 跟改")
+sub(CORE / "lib" / "agent" / "agent-glue.c", "_frida_agent_on_pending_thread_garbage",
+    f"_frida_{R_AGENTNS.lower()}_on_pending_thread_garbage", count=1, label="glue on_pending 跟改")
 if "Frida.Agent" in (CORE / "lib" / "agent" / "agent.vala").read_text(encoding="utf-8"):
     sys.exit("[FAIL] Frida.Agent 改名不彻底")
 print(f"  [ok] batch6-1 改名完成（Frida.Agent -> Frida.{R_AGENTNS}）")
@@ -1113,7 +1124,8 @@ print("  [ok] batch6-2 改名完成（remote frida-server）")
 # ---------------------------------------------------------------------------
 print("==> [21/21] 内部 Promise 泛型类改名（剔除 frida_promise_impl_*×2）")
 # ★ 2026-10-30 batch6：lib/base/promise.vala 公共泛型类（resolve/reject/wait_async）。
-#   全树 *.vala 里 Promise 仅此一义（dry-run 实测 263 处，无 PromiseFoo 变体；
+#   全树 *.vala 里裸 Promise 仅此一义（dry-run 实测 259 处；Gee.Promise×4 在 gadget.vala，
+#   是 libgee 的异步类，用 (?<!\.) 排除，41007034785 实锤教训。
 #   非 vala 零引用，不在 .symbols 导出表；gumjs JS 侧 Promise 不在此树，不动）。
 #   逐文件整词替换，注释里的一并走（VERIFY 整词扫描兜底）。
 R_PROMISE = "P" + ROOTS["promise"].capitalize()
@@ -1123,20 +1135,20 @@ for _p in list((CORE / "src").rglob("*.vala")) + list((CORE / "lib").rglob("*.va
         _s = _p.read_text(encoding="utf-8")
     except Exception:
         continue
-    _s2, _n = re.subn(r"\bPromise\b", R_PROMISE, _s)
+    _s2, _n = re.subn(r"(?<!\.)\bPromise\b", R_PROMISE, _s)
     if _n:
         _p.write_text(_s2, encoding="utf-8")
         changed.append((f"Promise 整词 @{_p.name}", str(_p.relative_to(TREE)), _n))
         _n_prom += _n
 print(f"  [ok] Promise 类改名 x{_n_prom}")
-if _n_prom < 263:
-    sys.exit(f"[FAIL] Promise 改名：期望 ≥263 处，实际 {_n_prom} 处 —— 源码与 dry-run 不符？")
+if _n_prom < 259:
+    sys.exit(f"[FAIL] Promise 改名：期望 ≥259 处，实际 {_n_prom} 处 —— 源码与 dry-run 不符？")
 for _p in list((CORE / "src").rglob("*.vala")) + list((CORE / "lib").rglob("*.vala")):
     try:
         _s = _p.read_text(encoding="utf-8")
     except Exception:
         continue
-    if re.search(r"\bPromise\b", _s):
+    if re.search(r"(?<!\.)\bPromise\b", _s):
         sys.exit(f"[FAIL] Promise 改名不彻底 @ {_p.relative_to(TREE)}")
 print("  [ok] batch6-3 改名完成（Promise -> " + R_PROMISE + "）")
 print("\n==> VERIFY 静态自检（全部通过才能进容器）")
