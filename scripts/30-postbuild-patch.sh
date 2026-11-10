@@ -62,7 +62,7 @@ for pat in 'gmain' 'gdbus'; do
     fi
 done
 # 5b. 替换特征必须在
-for pat in 'scllqk_memfd' 're.scllqk.server' 'scllqk-agent' 'Scllqk/' 'wrkr-' '33333'; do
+for pat in 'scllqk_memfd' 're.frida.server' 'scllqk-agent' 'Scllqk/' 'wrkr-' '33333'; do
     n=$(strings -a scllqk-server scllqk-agent.so scllqk-gadget.so 2>/dev/null | grep -c -- "$pat" || true)
     if [ "$n" = "0" ]; then
         echo "  ✗ 缺失 $pat（应为正）"

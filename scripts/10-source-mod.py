@@ -278,12 +278,21 @@ sub(CORE / "src" / "linux" / "frida-helper-process.vala", "get_frida_helper_", "
     label="helper blob 函数名")
 
 # ---------------------------------------------------------------------------
-print("==> [9/10] D-Bus 地址名 re.frida.server -> re.scllqk.server（接口名绝不能动！）")
-sub(CORE / "server" / "server.vala", 'private const string DEFAULT_DIRECTORY = "re.frida.server";',
-    'private const string DEFAULT_DIRECTORY = "re.scllqk.server";', label="DEFAULT_DIRECTORY")
-# 注：16.5.7 里 re.frida.server 全树仅 server.vala 一处（旧笔记说 host-session 也有是错的）
+print("==> [9/10] DEFAULT_DIRECTORY 保持 re.frida.server（与 stock frida 16.5.7 客户端兼容；改名会导致握手/agent connection closed）")
+# 原魔改把 re.frida.server 改成 re.scllqk.server 会破坏官方客户端协议兼容性。
+# 这里仅记录，不做替换。
 
 # ---------------------------------------------------------------------------
+
+# SELinux: /sys/fs/selinux/policy 在部分内核/设备上可存在但读取失败(EINVAL)，
+# 原实现会 g_printerr 告警但继续运行；为避免无害告警刷屏/误导，静默忽略加载失败。
+patch_c = CORE / "lib" / "selinux" / "patch.c"
+if patch_c.exists():
+    sub(patch_c,
+        '  if (!frida_load_policy (system_policy, &db, &db_data, &error))\n  {\n    g_printerr ("Unable to load SELinux policy from the kernel: %s\\n", error->message);\n    g_error_free (error);\n    return;\n  }',
+        '  if (!frida_load_policy (system_policy, &db, &db_data, &error))\n  {\n    g_clear_error (&error);\n    return;\n  }',
+        label="silence SELinux policy load warning")
+
 print("==> [10/10] 磁盘文件名对齐（mod 只改内容引用 → configure 会连环报 File does not exist）")
 # 先 sed 3 个 meson.build 的符号文件/头/def 引用（agent/gadget/server），
 # 再按新引用改磁盘名。⚠️ 顺序：引用先改，磁盘后改名，二者必须同步。
