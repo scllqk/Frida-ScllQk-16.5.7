@@ -14,17 +14,27 @@
   - 在 .dynsym → 不动
   - 保留名单(main/JNI_OnLoad/入口等) → 不动
 
-用法: python3 scripts/35-patch-symbols.py out/scllqk-server out/scllqk-agent.so out/scllqk-gadget.so
+用法: python3 scripts/35-patch-symbols.py --identity build-identity.json [--client <_frida.abi3.so>] <产物...>
 """
-import re, sys, random, subprocess
+import argparse, json, os, random, re, shutil, subprocess, sys
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--identity", required=True, help="identity.json（提供构建期随机 seed）")
+ap.add_argument("--client", default=os.environ.get("FRIDA_CLIENT_LIB", ""),
+                help="官方客户端 _frida.abi3.so 路径（用于 wire 串判定）。"
+                     "缺省则跳过客户端同串检查 —— 此时只做 dynsym 判定，"
+                     "**风险更高**（客户端同串的符号被改会导致协议错误）")
+ap.add_argument("files", nargs="+", help="产物文件")
+args = ap.parse_args()
+
+IDENT = json.loads(open(args.identity, encoding="utf-8").read())
+SEED = IDENT["seed"]
 
 ALPHABET = "qzxvjwkhmbp"          # 与 32 同一字母表(排除 f/r/i/d/a/g/u/m 易关联字符)
-SEED = 20260807                    # 与 32 同 seed 文化
 PREFIX_RE = re.compile(r"^(frida|gum)_[a-z0-9_]+$")
 KEEP = {"main", "JNI_OnLoad", "_init", "_fini", "frida_agent_main", "scllqk_agent_main",
         "frida_gadget_main"}  # 入口/必需名(实际产物已无 frida_agent_main/frida_gadget_main)
 
-CLIENT = "/home/qk/miniconda3/envs/frida1657/lib/python3.11/site-packages/frida/_frida.abi3.so"
 
 def strings_set(path):
     out = subprocess.run(["strings", "-a", path], capture_output=True, text=True).stdout
@@ -60,10 +70,17 @@ def gen_name(s, rng, used):
             return cand
 
 def main():
-    paths = sys.argv[1:] if len(sys.argv) > 1 else [
-        "out/scllqk-server", "out/scllqk-agent.so", "out/scllqk-gadget.so"]
-    client_strs = strings_set(CLIENT)
-    print(f"客户端字符串总数: {len(client_strs)}")
+    paths = args.files
+    if args.client:
+        if not os.path.exists(args.client):
+            raise SystemExit(f"[FAIL] 客户端库不存在: {args.client}\n"
+                             f"  用 --client 指定，或设 FRIDA_CLIENT_LIB 环境变量。"
+                             f"  缺它会跳过 wire 串判定 —— 风险更高，别省。")
+        client_strs = strings_set(args.client)
+        print(f"客户端 {args.client}: 字符串总数 {len(client_strs)}")
+    else:
+        client_strs = set()
+        print("[warn] 未提供客户端库 —— 跳过 wire 串判定（仅 dynsym 判定）")
     rng = random.Random(SEED)
 
     for path in paths:

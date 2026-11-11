@@ -8,6 +8,11 @@
   ✅ 随机字母表 qzxvjwkhmbp（排除 f/r/i/d/a 杜绝 frida 近似）+ 固定 seed 可复现
      + 三重校验（≠原文 / 互不相同 / 原产物 0 冲突）
 
+★ 2026-10：seed 改为**构建期派生**（从 identity.json 读），不再硬编码 20260807。
+  硬编码 seed 的后果：产物指纹可复现 —— 抓到一版就能反推所有随机串映射，
+  之后每一版产物的随机串都完全相同。改为每次构建不同后，
+  "抓到一版 → 反推全部" 的攻击链断掉。
+
 GType 类型名三类全覆盖（2026-09-20 恢复无点号，历史 patch_v3 方案）：
   带点 Frida.*        —— vala 类 GType（2026-08 单 A/B 实测安全）
   无点 FridaXXX/GumXXX —— C 侧 GType 注册名（v3.4/v5 轮 bisect_rnd 单 A/B 实测安全：
@@ -15,14 +20,25 @@ GType 类型名三类全覆盖（2026-09-20 恢复无点号，历史 patch_v3 �
                         v5 全量崩真凶是 frida:.，与无点号无关——见 docs/05）
   ⚠️ 新编译产物必须重新单 A/B 再合链（旧产物验证 ≠ 新产物安全，docs/04 判定铁律）
 
-用法: python3 scripts/32-patch-v2.py <产物...>   # 就地修改，先自动备份 .bak
+用法: python3 scripts/32-patch-v2.py --identity build-identity.json <产物...>
+      # 就地修改，先自动备份 .bak
 铁律: 不碰 re.frida.* 接口名（协议）、不碰符号名、不碰 GDBusProxy（GLib 公共类型）、
       不碰独立 "frida" 词（误伤接口名风险）
 """
+import argparse
+import json
 import re
 import shutil
 import random
 import sys
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--identity", required=True, help="identity.json（提供构建期随机 seed）")
+ap.add_argument("files", nargs="+", help="产物文件")
+args = ap.parse_args()
+
+IDENT = json.loads(open(args.identity, encoding="utf-8").read())
+SEED = IDENT["seed"]
 
 # GObject 类型名正则：首字母大写（避免误伤 JS 全局 Frida._loadJava 等下划线属性）。
 # 无点正则要求 Frida/Gum 后紧跟大写字母 —— "Frida."（带点）/ "Frida_" / "Frida/"
@@ -50,7 +66,7 @@ EQUAL_REPS = [
 
 
 def build_type_mapping(names, data):
-    rng = random.Random(20260807)
+    rng = random.Random(SEED)
     mapping, used = {}, set()
     for name in names:
         n = len(name)
@@ -92,7 +108,7 @@ def patch(path):
 
 
 if __name__ == "__main__":
-    for f in sys.argv[1:]:
+    for f in args.files:
         shutil.copy2(f, f + ".bak")
         print(f"== {f} (备份 {f}.bak)")
         patch(f)
