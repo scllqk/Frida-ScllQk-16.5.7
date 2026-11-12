@@ -161,29 +161,32 @@ def item_pretty(src: str) -> str:
 
 
 def item_gc(src: str) -> str:
-    """E3：GC 三个 hook（RunFlipFunction / CopyingPhase / MarkingPhase）。"""
-    # 三处 attach 所在的分支块：从第一个 Interceptor.attach(...RunFlipFunction...) 起，
-    # 到该 if/else 链结束为止。按行首缩进定位到连续块尾。
-    m = re.search(r"^(\s*)Interceptor\.attach\(Module\.getExportByName\('libart\.so', "
-                  r"'_ZN3art6Thread15RunFlipFunctionEPS0_b'\)", src, re.MULTILINE)
+    """E3：GC hook 整块（RunFlipFunction 分支 + CopyingPhase/MarkingPhase 的 else 分支）。
+
+    这三个 hook 在源码里是「if (mayUseCollector(CMC)) {...} else {...}」二选一，
+    只删第一个 attach 会留下 else 分支继续装 hook（实测 MarkingPhase 仍残留），
+    所以必须整块连 mayUseCollector / kCollectorTypeCMC 一起删——它们只服务于这块。
+    """
+    m = re.search(r"^[ \t]*const mayUseCollector = ", src, re.MULTILINE)
     if m is None:
-        raise SystemExit("✗ [gc] 未找到 RunFlipFunction hook")
-    indent = m.group(1)
-    start = m.start()
-    # 往后找到第一行缩进小于 indent 且非空的行 —— 即块尾
-    pos = src.find("\n", m.end()) + 1
-    end = len(src)
-    while pos < len(src):
-        line_end = src.find("\n", pos)
-        if line_end < 0:
-            end = len(src)
-            break
-        line = src[pos:line_end]
-        if line.strip() and not line.startswith(indent):
-            end = pos
-            break
-        pos = line_end + 1
-    return src[:start] + src[end:]
+        raise SystemExit("✗ [gc] 未找到 mayUseCollector 定义")
+    m_if = re.search(r"if \(mayUseCollector\(kCollectorTypeCMC\)\) \{", src[m.end():])
+    if m_if is None:
+        raise SystemExit("✗ [gc] 未找到 mayUseCollector 调用块")
+    if_pos = m.end() + m_if.start()
+    open_idx = src.index("{", if_pos)
+    close_idx = _match_brace(src, open_idx)
+
+    end = close_idx + 1
+    rest = src[end:]
+    m_else = re.match(r"[ \t]*else[ \t]*\{", rest)
+    if m_else is not None:
+        open2 = end + rest.index("{", m_else.start())
+        end = _match_brace(src, open2) + 1
+
+    nl = src.find("\n", end)
+    end = nl + 1 if nl >= 0 else len(src)
+    return src[:m.start()] + src[end:]
 
 
 ITEM_FUNCS = {
@@ -200,7 +203,7 @@ ASSERT_GONE = {
     "interp": ["interpreter6DoCall", "instrumentArtMethodInvocationFromInterpreter"],
     "oat": ["GetOatQuickMethodHeaderInlineCopies"],
     "pretty": ["prettyMethod.impl"],
-    "gc": ["RunFlipFunction"],
+    "gc": ["RunFlipFunction", "CopyingPhase", "MarkingPhase", "mayUseCollector", "kCollectorTypeCMC"],
 }
 # 无论删哪项都必须还在的串（防误删导致 Java 桥整体失效）
 ASSERT_KEPT = ["ensureArtKnowsHowToHandleReplacementMethods", "artController"]
