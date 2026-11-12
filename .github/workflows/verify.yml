@@ -195,6 +195,11 @@ jobs:
           grep -q '^id=frida_sepolicy' /tmp/sepo/frida_sepolicy/module.prop
           unzip -l /tmp/sepo/frida_sepolicy-abcdefg.zip | grep -q module.prop
           unzip -l /tmp/sepo/frida_sepolicy-abcdefg.zip | grep -q sepolicy.rule
+          unzip -l /tmp/sepo/frida_sepolicy-abcdefg.zip | grep -q post-fs-data.sh
+          unzip -p /tmp/sepo/frida_sepolicy-abcdefg.zip post-fs-data.sh | grep -q "sepolicy apply"
+          test -x /tmp/sepo/frida_sepolicy/post-fs-data.sh
+          grep -q 'allow ksu ksu file' "$rule"
+          grep -q 'allow ksu ksu process execmem' "$rule"
           # label 非法（含非字母）必须被拒绝
           python3 - <<'PY'
           import json
