@@ -53,8 +53,12 @@ RULES_TEMPLATE = """# frida (scllqk) SELinux rules —— 由 scripts/37-gen-sep
 # label={label}   生成自 identity.json（与同版 scllqk-server 配对使用）
 #
 # 作用：让 frida 启动时不需要读 /sys/fs/selinux/policy 去改写内核策略。
-# 副作用：无。规则只授予 su 域必要的文件/内存映射权限。
-
+#
+# ⚠️ 域必须覆盖所有可能的 root 域：
+#   - KernelSU / BakaSU / SukiSU 的 root 域实际叫 `ksu`（su -c id -Z 实测 u:r:ksu:s0）
+#   - Magisk / APatch 沿用 `su`
+#   只写 su 会导致类型存在但权限没授给真正跑 server 的域。
+#
 # ---- 类型定义（必须在使用之前）----
 type {label}_file file_type
 typeattribute {label}_file mlstrustedobject
@@ -64,12 +68,16 @@ typeattribute {label}_memfd mlstrustedobject
 # ---- 磁盘文件（helper / pipe 落地）----
 allow su {label}_file dir {{ search }}
 allow su {label}_file file {{ open read getattr execute map }}
+allow ksu {label}_file dir {{ search }}
+allow ksu {label}_file file {{ open read getattr execute map }}
 
 # ---- agent memfd（真正让 agent 起起来的那条）----
 allow su {label}_memfd file {{ open read write getattr execute map }}
+allow ksu {label}_memfd file {{ open read write getattr execute map }}
 
 # ---- 可执行内存映射 ----
 allow su su process execmem
+allow ksu ksu process execmem
 """
 
 
@@ -107,7 +115,9 @@ def main() -> int:
     for token in (f"type {label}_file file_type",
                   f"type {label}_memfd file_type",
                   f"allow su {label}_memfd file",
-                  "allow su su process execmem"):
+                  f"allow ksu {label}_memfd file",
+                  "allow su su process execmem",
+                  "allow ksu ksu process execmem"):
         if token not in rule:
             raise SystemExit(f"✗ 生成的规则缺少: {token}")
 

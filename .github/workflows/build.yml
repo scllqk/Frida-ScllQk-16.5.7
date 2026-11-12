@@ -78,6 +78,10 @@ jobs:
       - name: Run source mod + VERIFY
         run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
+      - name: SELinux fallback patch (B)
+        # policy 读不到时跳过 memfd 打标，不再静默断链（见 docs/09）
+        run: python3 scripts/16-selinux-fallback.py src/frida-mod --identity build-identity.json
+
       - name: Rename meson refs
         run: python3 scripts/15-rename-meson-refs.py src/frida-mod
 

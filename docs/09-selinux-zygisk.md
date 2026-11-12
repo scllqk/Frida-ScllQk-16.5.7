@@ -92,3 +92,33 @@ frida-ps -H 127.0.0.1:33333
 那是最初的方案 B：policy 读不到时跳过 `setfilecon`。它能消掉"静默断链"，
 但能否真正加载 agent 取决于 `su` 域是否已有 `execmem` —— 不可控。
 由 root 侧补规则是确定性的，所以作为主方案保留 B 作为后续降级项（让失败可诊断）。
+
+## 四、2026-11-12 现场两处修正
+
+### 4.1 root 域不是 `su`，是 `ksu`
+
+```
+adb shell su -c 'id -Z'  →  u:r:ksu:s0
+```
+
+KernelSU / BakaSU / SukiSU 的 root 域实际叫 `ksu`；Magisk / APatch 才是 `su`。
+规则只写 `allow su ...` 时，类型虽然加进了策略（`chcon` 能成功），但**权限没授给
+真正跑 server 的域**，agent 仍然加载失败。所以生成器对 `su` 和 `ksu` 都出规则。
+
+判据：`chcon u:object_r:<label>_file:s0 <file>` 静默成功 = 类型存在；
+用 `zzznope_file` 之类不存在的类型做对照，内核会打 `is not valid (left unmapped)`。
+
+### 4.2 B 补丁：policy 读不到时不再致命（`scripts/16-selinux-fallback.py`）
+
+| 改动点 | 内容 |
+|---|---|
+| `lib/selinux/patch.c` | 新增 `frida_selinux_policy_patched` 状态位；导出 `frida_selinux_memfd_context()` / `frida_selinux_file_context()`，策略没打成功时返回 NULL |
+| `lib/selinux/frida-selinux.h` | 两个新函数声明 |
+| `vapi/frida-selinux.vapi` | 新增，让 Vala 能调用上面两个函数（`--pkg=frida-selinux`） |
+| `lib/selinux/meson.build` | `frida_selinux_vala_args` 追加 `--pkg=frida-selinux` |
+| `src/linux/linjector.vala` | 三处置标 → `ctx != null` 守卫 |
+| `lib/pipe/pipe.vala` | 一处置标 → 同上 |
+
+效果：策略打不上时跳过打标（由 root 侧模块提供类型与权限），而不是带着无效标签
+继续跑；同时失败路径会留下可诊断的痕迹，不再只有一句
+`Agent connection closed unexpectedly`。

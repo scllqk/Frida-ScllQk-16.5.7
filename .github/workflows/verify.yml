@@ -25,6 +25,14 @@ jobs:
       - name: Run source mod + VERIFY
         run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
+      - name: SELinux fallback patch (B)
+        run: |
+          python3 scripts/16-selinux-fallback.py src/frida-mod --identity build-identity.json
+          test -f src/frida-mod/subprojects/frida-core/vapi/frida-selinux.vapi
+          grep -q 'frida_selinux_memfd_context' src/frida-mod/subprojects/frida-core/lib/selinux/patch.c
+          grep -q 'FridaSELinux.memfd_context' src/frida-mod/subprojects/frida-core/src/linux/linjector.vala
+          grep -q "pkg=frida-selinux" src/frida-mod/subprojects/frida-core/lib/selinux/meson.build
+
       - name: Rename meson refs (dry-run check)
         run: python3 scripts/15-rename-meson-refs.py src/frida-mod --dry-run
 
