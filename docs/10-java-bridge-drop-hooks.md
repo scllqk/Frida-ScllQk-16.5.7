@@ -78,12 +78,19 @@ gh workflow run build.yml -f drop_hooks=jdwp,interp,oat,gc       # 去掉 pretty
 
 `sepolicy` zip 与版本无关（真正生效的是域级规则），换二进制不用换 zip。
 
-## 六、E1b 验收（进行中）
+## 六、E1b 验收
 
 | 设备 | 版本 | 结果 |
 |---|---|---|
 | 8T | Android 14 / API 34 | 全链路 10/10；`Java.deoptimizeEverything()` = ok、`Java.deoptimizeMethod()` = ok、deopt 后桥仍可用（`ok:11`） |
-| MI6 | Android 9 / API 28 | **待测**：设备未上线。这条是本次改写的关键路径（原本走 JDWP 分支） |
+| MI6 | LineageOS Android 15 / API 35 | **无法覆盖 API<30**：手头没有 Android 9–11 设备，MI6 也是 API 35 |
+
+> **API<30 的覆盖边界（明说）**：`requestDeoptimization` 改写影响的是 Android 7–11（API 24–30），
+> 手头两台设备分别是 API 34（8T）与 API 35（MI6），都走 API≥30 分支，**这条路径无法在真机上验证**。
+> 支撑判断的只有三点静态事实：① 改写后与 API≥30 完全同一条代码，而该代码在 8T 上经实测可用；
+> ② `art::Instrumentation::DeoptimizeEverything` 自 Android 6 起存在（DEX/ART 源码注释）；
+> ③ 字段偏移表覆盖 API 21–30，API 31+ 因 `EnableDeoptimization` 符号不存在而跳过偏移访问。
+> 若日后拿到 API 24–30 的设备，直接跑 `accept-deopt.py` 即可验收。
 
 产物 `scllqk-server` sha256 `a1d11d601f0f162e…`（56,524,880 B），
 二进制内 `art::Dbg::` / `_ZN3art3Dbg` / `JdwpAdbState` 全部 0，
