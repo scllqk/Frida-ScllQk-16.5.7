@@ -122,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        items: [jdwp, interp, oat, pretty, gc, 'jdwp,interp,oat,pretty,gc']
+        items: [jdwp, interp, oat, pretty, gc, jdwpsym, 'jdwp,interp,oat,pretty,gc,jdwpsym']
     steps:
       - uses: actions/checkout@v4
 

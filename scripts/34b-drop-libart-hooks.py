@@ -28,7 +28,7 @@ import re
 import sys
 from pathlib import Path
 
-ALL_ITEMS = ["jdwp", "interp", "oat", "pretty", "gc"]
+ALL_ITEMS = ["jdwp", "interp", "oat", "pretty", "gc", "jdwpsym"]
 
 
 # ---------------------------------------------------------------- 源码定位工具
@@ -189,12 +189,70 @@ def item_gc(src: str) -> str:
     return src[:m.start()] + src[end:]
 
 
+def item_jdwpsym(src: str) -> str:
+    """E1b：把 ART 符号表里的 JDWP 条目与 API<30 的 JDWP deopt 分支一起删掉。
+
+    E4 只删了 JS 侧的 JDWP *安装器*（JdwpSession/startJdwp/makeJdwpOptions），
+    但符号表还留着 `art::Dbg::*` / `InternalDebuggerControlCallback::StartDebugger`，
+    扫描器 grep `Jdwp` 照样命中；而且 `requestDeoptimization` 里 API<30 的分支还在
+    调 `GoActive` / `RequestDeoptimization`——JDWP 会话已经不再建立，这条分支属于半截状态。
+
+    处理方式：API<30 也走 Instrumentation 路径（与 API>=30 同一条代码），
+    该路径用的 DeoptimizeEverything 从 Android 6 就有，字段偏移表覆盖 API 21–30。
+    """
+    # 1) variables 里的两个多行条目（gRegistry / gDebuggerActive）
+    for name in ("_ZN3art3Dbg9gRegistryE", "_ZN3art3Dbg15gDebuggerActiveE"):
+        m = re.search(rf"^[ \t]*{name}: function \(address\) \{{", src, re.MULTILINE)
+        if m is None:
+            raise SystemExit(f"✗ [jdwpsym] 未找到 variables 条目 {name}")
+        open_idx = src.index("{", m.end() - 2)
+        close_idx = _match_brace(src, open_idx)
+        end = src.find("\n", close_idx) + 1
+        src = src[:m.start()] + src[end:]
+
+    # 2) functions 表 + optionals 数组里的单行条目
+    lines = src.split("\n")
+    kept = [ln for ln in lines
+            if "_ZN3art3Dbg" not in ln
+            and "InternalDebuggerControlCallback13StartDebuggerEv" not in ln]
+    src = "\n".join(kept)
+
+    # 3) requestDeoptimization：去掉 if (apiLevel < 30) { JDWP } else { ... } 的包装，只留 else 体
+    anchor = src.index("function requestDeoptimization")
+    m_if = re.search(r"if \(getAndroidApiLevel\(\) < 30\) \{", src[anchor:])
+    if m_if is None:
+        raise SystemExit("✗ [jdwpsym] 未找到 requestDeoptimization 的 API<30 分支")
+    if_start = anchor + m_if.start()
+    open_idx = src.index("{", if_start)
+    close_idx = _match_brace(src, open_idx)
+    rest = src[close_idx + 1:]
+    m_else = re.match(r"[ \t]*else[ \t]*\{", rest)
+    if m_else is None:
+        raise SystemExit("✗ [jdwpsym] API<30 分支后没有 else 体，结构不符预期")
+    else_open = close_idx + 1 + rest.index("{", m_else.start())
+    else_close = _match_brace(src, else_open)
+    body = src[else_open + 1:else_close]
+    lines = body.split("\n")
+    if lines and not lines[0].strip():
+        lines = lines[1:]
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    widths = [len(ln) - len(ln.lstrip()) for ln in lines if ln.strip()]
+    common = min(widths) if widths else 0
+    line_start = src.rfind("\n", 0, if_start) + 1
+    indent_m = re.match(r"[ \t]*", src[line_start:])
+    indent = indent_m.group(0) if indent_m is not None else ""
+    body = "\n".join((indent + ln[common:]) if ln.strip() else "" for ln in lines)
+    return src[:line_start] + body + "\n" + src[else_close + 1:].lstrip("\n")
+
+
 ITEM_FUNCS = {
     "jdwp": item_jdwp,
     "interp": item_interp,
     "oat": item_oat,
     "pretty": item_pretty,
     "gc": item_gc,
+    "jdwpsym": item_jdwpsym,
 }
 
 # 删完必须归零的串（按项）
@@ -204,6 +262,7 @@ ASSERT_GONE = {
     "oat": ["GetOatQuickMethodHeaderInlineCopies"],
     "pretty": ["prettyMethod.impl"],
     "gc": ["RunFlipFunction", "CopyingPhase", "MarkingPhase", "mayUseCollector", "kCollectorTypeCMC"],
+    "jdwpsym": ["art::Dbg::", "JdwpAdbState", "isJdwpStarted", "isDebuggerActive", "gRegistry"],
 }
 # 无论删哪项都必须还在的串（防误删导致 Java 桥整体失效）
 ASSERT_KEPT = ["ensureArtKnowsHowToHandleReplacementMethods", "artController"]
