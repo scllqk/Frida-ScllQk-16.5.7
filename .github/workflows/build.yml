@@ -130,6 +130,19 @@ jobs:
         run: |
           # 30 脚本内部 cd 到 out/ 相对路径运行补刀 —— 在树根执行即可
           bash scripts/30-postbuild-patch.sh --identity build-identity.json
+          # P2 名字层：枚举 nick 的 FRIDA_/GUM_ 前缀等长替换（FRIDA_V8_EXTRA_FLAGS 保留）
+          python3 scripts/39-patch-enum-nicks.py \
+            out/scllqk-server out/scllqk-agent.so out/scllqk-gadget.so \
+            --identity build-identity.json
+          # P2 断言：GUM_ 必须全清，FRIDA_ 只允许剩受保护的环境变量串
+          if grep -aq "GUM_" out/scllqk-server out/scllqk-agent.so; then
+            echo "✗ GUM_ 枚举 nick 仍有残留"; exit 1
+          fi
+          allowed=$(grep -ao "FRIDA_V8_EXTRA_FLAGS" out/scllqk-server | wc -l)
+          actual=$(grep -ao "FRIDA_" out/scllqk-server | wc -l)
+          if [ "$allowed" != "$actual" ]; then
+            echo "✗ FRIDA_ 残留 $actual 处，允许 $allowed 处（仅 V8 环境变量）"; exit 1
+          fi
           # P1 名字层断言：gumjs 内部句柄旧名不应出现在产物里
           for pat in Frida._java Frida._objc Frida._swift _loadJava _loadObjC _loadSwift frida-gadget; do
             if grep -aq -- "$pat" out/scllqk-server out/scllqk-agent.so; then
