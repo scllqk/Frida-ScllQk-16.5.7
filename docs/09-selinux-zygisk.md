@@ -122,3 +122,37 @@ KernelSU / BakaSU / SukiSU 的 root 域实际叫 `ksu`；Magisk / APatch 才是 
 效果：策略打不上时跳过打标（由 root 侧模块提供类型与权限），而不是带着无效标签
 继续跑；同时失败路径会留下可诊断的痕迹，不再只有一句
 `Agent connection closed unexpectedly`。
+
+## 五、2026-11-12 终态：三处修正缺一不可
+
+在 8T（KB2003 / Android 14 / BakaSU v4.2.0-rc3）上逐项验收后确认，只有三条同时到位才可用：
+
+| # | 修正 | 不做会怎样 |
+|---|---|---|
+| 1 | 规则覆盖 `ksu` 域（不只 `su`） | 类型能建、`chcon` 也成功，但真正跑 server 的域没有权限 |
+| 2 | 补 `allow <dom> <dom> file {...}` + `execmem` | B 补丁跳过打标后，memfd 没有专用标签，标签就是自身域类型，缺这条直接 `dlopen ... Permission denied` |
+| 3 | 模块内 `post-fs-data.sh` 自己 `ksud sepolicy apply` | 该 KernelSU 版本开机只应用了 type/typeattribute，`allow` 行没生效；重启后必须手动 apply 一次才恢复 |
+
+### 5.1 判断工具
+
+```bash
+# 类型是否真的进了内核策略：真实类型静默，对照类型会打印 not valid
+adb shell su -c 'chcon u:object_r:<label>_file:s0 /data/local/tmp/x; chcon u:object_r:zzznope_file:s0 /data/local/tmp/y'
+adb shell su -c 'dmesg | grep -E "not valid" | tail -3'
+```
+
+### 5.2 B 补丁的可观测收益
+
+打补丁前：`Agent connection closed unexpectedly`（无任何线索）。
+打补丁后：`dlopen failed: couldn't map "/memfd:xxx (deleted)" segment 2: Permission denied`
+—— 直接指向 SELinux 与 memfd exec 映射，排查从数小时缩到一次 `setenforce 0` 对照。
+
+### 5.3 未标注 memfd 反而是隐收益
+
+B 补丁跳过 `setfilecon` 后，memfd 的标签是 `u:r:ksu:s0`，不再出现任何自定义类型：
+
+```
+/proc/<pid>/fd/9 -> /memfd:ycnnqbc (deleted) : u:r:ksu:s0
+```
+
+检测方从 fd 标签里看不到 `<label>_memfd`，比原来更干净。
