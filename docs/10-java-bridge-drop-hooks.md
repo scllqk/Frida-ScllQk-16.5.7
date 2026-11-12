@@ -22,14 +22,25 @@
 | E2 | `oat` | `maybeInstrumentGetOatQuickMethodHeaderInlineCopies()` 整段（161 行）+ 调用点 | 不再扫描/热修 ART 内联副本 | 低：`Interceptor.replace(getOatQuickMethodHeaderImpl)` 回退路径保留 |
 | E5 | `pretty` | `Interceptor.attach(prettyMethod.impl, …)` | 去掉 ART `QuickDeliverException` 空帧 bug 的兜底 | 中（罕见竞态）：原生线程调抛异常的 JNI 函数时理论可崩 |
 | E3 | `gc` | `mayUseCollector` / `kCollectorTypeCMC` / 整个 if-else：`RunFlipFunction`、`CopyingPhase`、`MarkingPhase` 三处 hook | 并发 GC 搬迁对象期间，replacement 的可见性不再被主动维护 | 中：实测 6 轮强制 GC 无回归 |
+| E1b | `jdwpsym` | ART 符号表里的 `art::Dbg::*` / `InternalDebuggerControlCallback::StartDebugger` 条目（functions 表 + variables 表 + optionals 数组），以及 `requestDeoptimization` 里 API<30 的 JDWP 分支 | deopt 统一走 Instrumentation（`DeoptimizeEverything` 自 Android 6 起存在，偏移表覆盖 API 21–30） | 中：API 34 实测 `Java.deoptimizeEverything()`/`deoptimizeMethod()` 均 ok |
 
-### 两个容易删错的地方
+### E1b 顺带修的半截分支
+
+E4 删掉 `startJdwp(api)` 调用后，`requestDeoptimization` 里 API<30 的分支仍在调用
+`art::Dbg::GoActive` / `RequestDeoptimization`——JDWP 会话已不再建立，等于「没开会话却要求 deopt」。
+E1b 把这条分支整段去掉，API<30 与 API≥30 走同一条 Instrumentation 路径，
+这批 JDWP 符号才可能成组删除（否则删了符号、代码还在调，运行时就是 undefined 调用）。
+
+### 三个容易删错的地方
 
 1. **GC 是二选一的 if/else，不是三行并列**。源码是
    `if (mayUseCollector(CMC)) { attach RunFlipFunction } else { attach CopyingPhase|MarkingPhase }`。
    最初按"从第一个 attach 起按缩进截断"实现，实际只删掉 1 行，`else` 分支的 hook 仍在装 ——
    产物里 `MarkingPhase` 仍有残留。现改为从 `const mayUseCollector` 起按花括号配对整块删除。
-2. **别按行数判断删干净**。E5 只删 1 行，E3 删 24 行；真正可靠的是断言字符串归零
+2. **符号表条目是多行结构**：`variables` 里的 `gRegistry` / `gDebuggerActive` 是
+   `_ZN3art3Dbg9gRegistryE: function (address) { ... }`，按行过滤会留下孤立函数体；
+   必须按花括号配对删。`functions` 表和 `optionals` 数组里的条目才是单行。
+3. **别按行数判断删干净**。E5 只删 1 行，E3 删 24 行；真正可靠的是断言字符串归零
    （`ASSERT_GONE` + `node --check` + 构建期 verify 门禁）。
 
 ## 三、真机验收（OnePlus 8T / KB2003 / Android 14 / Enforcing / root 域 ksu）
@@ -66,3 +77,14 @@ gh workflow run build.yml -f drop_hooks=jdwp,interp,oat,gc       # 去掉 pretty
 ```
 
 `sepolicy` zip 与版本无关（真正生效的是域级规则），换二进制不用换 zip。
+
+## 六、E1b 验收（进行中）
+
+| 设备 | 版本 | 结果 |
+|---|---|---|
+| 8T | Android 14 / API 34 | 全链路 10/10；`Java.deoptimizeEverything()` = ok、`Java.deoptimizeMethod()` = ok、deopt 后桥仍可用（`ok:11`） |
+| MI6 | Android 9 / API 28 | **待测**：设备未上线。这条是本次改写的关键路径（原本走 JDWP 分支） |
+
+产物 `scllqk-server` sha256 `a1d11d601f0f162e…`（56,524,880 B），
+二进制内 `art::Dbg::` / `_ZN3art3Dbg` / `JdwpAdbState` 全部 0，
+`art::Instrumentation::DeoptimizeEverything` 保留 8 处（server）/ 4 处（agent）。
