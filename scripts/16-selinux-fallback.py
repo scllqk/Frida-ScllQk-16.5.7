@@ -133,6 +133,34 @@ edit(
 )
 
 
+# ── 5b. pipe 是独立的 Vala target，必须单独加 pkg 与链接依赖 ────────────────
+#      （只改 linjector 所在的 backend 不够：pipe.vala 编译期就找不到 FridaSELinux 命名空间）
+edit(
+    CORE / "lib" / "pipe" / "meson.build",
+    "if host_os == 'android'\n"
+    "  system_deps += libselinux_dep\n"
+    "  extra_vala_args += '--pkg=libselinux'\n"
+    "endif\n",
+    "if host_os == 'android'\n"
+    "  system_deps += [libselinux_dep, frida_selinux_dep]\n"
+    "  extra_vala_args += ['--pkg=libselinux', '--pkg=frida-selinux']\n"
+    "endif\n",
+    "pipe meson deps",
+)
+edit(
+    CORE / "lib" / "pipe" / "meson.build",
+    "pipe_dep = declare_dependency(\n"
+    "  include_directories: include_directories('.'),\n"
+    "  link_with: pipe,\n"
+    ")\n",
+    "pipe_dep = declare_dependency(\n"
+    "  include_directories: include_directories('.'),\n"
+    "  link_with: pipe,\n"
+    "  dependencies: system_deps,\n"
+    ")\n",
+    "pipe dep 传播",
+)
+
 # ── 6. Vala 调用点：拿不到标签就跳过 ────────────────────────────────────────
 def guard_calls(path: Path, pattern: str, fn: str, arg: str, what: str, expect: int):
     src = path.read_text(encoding="utf-8")

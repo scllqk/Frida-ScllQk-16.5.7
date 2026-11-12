@@ -32,6 +32,8 @@ jobs:
           grep -q 'frida_selinux_memfd_context' src/frida-mod/subprojects/frida-core/lib/selinux/patch.c
           grep -q 'FridaSELinux.memfd_context' src/frida-mod/subprojects/frida-core/src/linux/linjector.vala
           grep -q "pkg=frida-selinux" src/frida-mod/subprojects/frida-core/lib/selinux/meson.build
+          grep -q "pkg=frida-selinux" src/frida-mod/subprojects/frida-core/lib/pipe/meson.build
+          grep -q "frida_selinux_dep" src/frida-mod/subprojects/frida-core/lib/pipe/meson.build
 
       - name: Rename meson refs (dry-run check)
         run: python3 scripts/15-rename-meson-refs.py src/frida-mod --dry-run
