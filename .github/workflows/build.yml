@@ -134,6 +134,14 @@ jobs:
           python3 scripts/39-patch-enum-nicks.py \
             out/scllqk-server out/scllqk-agent.so out/scllqk-gadget.so \
             --identity build-identity.json
+          # P3 名字层：__FILE__ 断言路径里的 subprojects/frida- 等长替换
+          python3 scripts/40-patch-source-paths.py \
+            out/scllqk-server out/scllqk-agent.so out/scllqk-gadget.so \
+            --identity build-identity.json
+          # P3 断言：源码断言路径里不应再有 subprojects/frida-
+          if grep -aq "subprojects/frida-" out/scllqk-server out/scllqk-agent.so; then
+            echo "✗ 源码路径仍有 subprojects/frida-"; exit 1
+          fi
           # P2 断言：GUM_ 必须全清，FRIDA_ 只允许剩受保护的环境变量串
           if grep -aq "GUM_" out/scllqk-server out/scllqk-agent.so; then
             echo "✗ GUM_ 枚举 nick 仍有残留"; exit 1
