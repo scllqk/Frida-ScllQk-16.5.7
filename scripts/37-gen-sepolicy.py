@@ -35,6 +35,33 @@ from pathlib import Path
 
 MODULE_ID = "frida_sepolicy"
 
+POST_FS_DATA = """#!/system/bin/sh
+# 实测：本模块的 sepolicy.rule 在部分 KernelSU 版本上开机不会自动应用
+# （重启后类型能存在但 allow 缺失，agent memfd 仍旧 EACCES）。
+# 这里在 post-fs-data 阶段自己再打一次，幂等：重复应用只会打印
+# \"Type ... already exists\"，不影响开机。
+MODDIR=${0%/*}
+RULE=\"$MODDIR/sepolicy.rule\"
+LOG=/data/local/tmp/frida_sepolicy_apply.log
+[ -f \"$RULE\" ] || exit 0
+
+for KSUD in /data/adb/ksu/bin/ksud /data/adb/ksud /system/bin/ksud /data/adb/magisk/magiskpolicy; do
+  [ -x \"$KSUD\" ] || continue
+  case \"$KSUD\" in
+    *magiskpolicy)
+      # Magisk 没有 ksud，用 magiskpolicy --live 直接载入规则文件
+      \"$KSUD\" --live \"$RULE\" > \"$LOG\" 2>&1
+      ;;
+    *)
+      \"$KSUD\" sepolicy apply \"$RULE\" > \"$LOG\" 2>&1
+      ;;
+  esac
+  exit 0
+done
+
+echo \"ksud not found\" > \"$LOG\"
+"""
+
 MODULE_PROP = """id={id}
 name=Frida SELinux Rules
 version={version}
@@ -109,12 +136,19 @@ def main() -> int:
         encoding="utf-8")
     (mod / "sepolicy.rule").write_text(
         RULES_TEMPLATE.format(label=label), encoding="utf-8")
+    pfd = mod / "post-fs-data.sh"
+    pfd.write_text(POST_FS_DATA, encoding="utf-8")
+    pfd.chmod(0o755)
 
     # 刷机 zip：module.prop 必须在根层
     zip_path = out / f"{MODULE_ID}-{label}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(mod / "module.prop", "module.prop")
         z.write(mod / "sepolicy.rule", "sepolicy.rule")
+        info = zipfile.ZipInfo("post-fs-data.sh")
+        info.external_attr = 0o755 << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(info, POST_FS_DATA)
 
     # 自检：类型名必须与实际二进制的词根一致（漏改会静默失效）
     rule = (mod / "sepolicy.rule").read_text(encoding="utf-8")
