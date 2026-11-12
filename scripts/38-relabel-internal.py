@@ -64,6 +64,10 @@ def build_plan(words: dict) -> list:
         ("subprojects/frida-core/lib/payload/portal-client.vala",
          "Emulated realm is not supported by frida-gadget",
          f"Emulated realm is not supported by {wg}-gadget", 1),
+        # gadget 的 worker 线程名会以 PR_SET_NAME 写进 /proc/<pid>/task/*/comm，
+        # 是可直接被 `ps -T` / 扫描器看到的真实特征，必须换掉
+        ("subprojects/frida-core/lib/gadget/gadget-glue.c",
+         '"frida-gadget"', f'"{wg}"', 1),
     ]
 
 

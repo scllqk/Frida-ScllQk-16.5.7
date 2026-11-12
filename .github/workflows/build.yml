@@ -135,7 +135,7 @@ jobs:
             out/scllqk-server out/scllqk-agent.so out/scllqk-gadget.so \
             --identity build-identity.json
           # P3 名字层：__FILE__ 断言路径里的 subprojects/frida- 等长替换
-          python3 scripts/40-patch-source-paths.py \
+          python3 scripts/41-patch-source-paths.py \
             out/scllqk-server out/scllqk-agent.so out/scllqk-gadget.so \
             --identity build-identity.json
           # P3 断言：源码断言路径里不应再有 subprojects/frida-

@@ -1,73 +1,155 @@
 # Frida-ScllQk-16.5.7
 
-frida 16.5.7 反检测魔改编译工具链（ScllQk 定制版）。一条流水线从源码到真机验收：
+frida 16.5.7 反检测魔改编译工具链（ScllQk 定制版）。所有构建都在 GitHub Actions 上完成，
+每次出包同时生成三件套 + 一个 KSU 补丁模块：
+
+| 产物 | 说明 |
+|---|---|
+| `scllqk-server` | 服务端，唯一需要部署的文件（helper/agent 编译期内嵌，运行时走 memfd） |
+| `scllqk-agent.so` | 独立 agent（可选部署） |
+| `scllqk-gadget.so` | gadget 形态（Zygisk 模块 / 单独注入用） |
+| `frida_sepolicy-<词根>.zip` | KSU 模块：给 `su`/`ksu` 域补 `allow`，解决 Zygisk 装了之后 policy 读不到 |
+| `build-identity.json` | 本次构建的身份词根表（label / java / gadget / memfd…） |
+| `md5sums.txt` | 产物校验和 |
+
+流水线：
 
 ```
-00-fetch-source → 10-source-mod → 20-build(docker) → 30-postbuild-patch → 40-verify-real-device
+00-fetch-source → 10-source-mod → 16-selinux-fallback → 15-rename-meson-refs
+              → 38-relabel-internal → 20-build → 30-postbuild(31/32/33/34/34b/35/36/39/41)
+              → 37-gen-sepolicy → Release
 ```
-
-2026-09 实测基线：静态 10 项 + 真机 **8 项全过**（默认端口 / maps / task 线程名 / syscall / 动态 SVC / 内存扫描 / inline hook / **libart.so hook**(mem=disk 一致)）。
-配套自保脚本 `scripts/selfguard.py`（strstr/memmem 盲 + memcpy 伪装）压制 frida-java-bridge 固有行为痕迹，attach+Java 桥场景同样 8/8。
 
 ## 快速开始
 
 ```bash
-# 0. 依赖: docker（Apple Silicon 开 Rosetta）、python3、adb、conda env frida1657 客户端
-bash scripts/00-fetch-source.sh          # 拉 16.5.7 源码 + 复制魔改树（~1GB）
-python3 scripts/10-source-mod.py src/frida-mod   # 源码级魔改（带静态自检）
-bash scripts/20-build.sh                 # Docker 内 configure + make + 34 清洗 + 增量重编
-                                        # （34 Java/ObjC npm 层清洗内置，容器内执行；
-                                        #   Docker 路径下宿主跑 34 会撞 build 树 root 权限）
-bash scripts/30-postbuild-patch.sh       # 产物补刀链 + 静态验证 → out/
+# 客户端（本机）
+conda env frida1657  # frida 16.5.7 python 绑定
 
-# 部署 + 真机验收
-adb push out/scllqk-server /data/local/tmp/syshelperd
-adb shell 'su -c "chmod 755 /data/local/tmp/syshelperd && nohup /data/local/tmp/syshelperd -l 0.0.0.0:33333 &"'
+# 构建（CI，不需要本地工具链）
+gh workflow run build.yml -R scllqk/Frida-ScllQk-16.5.7 --ref main \
+  -f target_host=android-arm64 -f make_release=true \
+  -f drop_hooks=jdwp,interp,oat,pretty,gc,jdwpsym
+
+# 拉产物（release 直链经常 TLS 超时，用 assets API 更稳）
+TAG=scllqk-16.5.7-android-arm64-<run_id>
+ID=$(gh api repos/scllqk/Frida-ScllQk-16.5.7/releases/tags/$TAG \
+     --jq '.assets[] | select(.name=="scllqk-server") | .id')
+gh api -H "Accept: application/octet-stream" \
+  repos/scllqk/Frida-ScllQk-16.5.7/releases/assets/$ID > scllqk-server
+
+# 部署 + 验收
+adb push scllqk-server /data/local/tmp/scllqk-server
+adb shell "su -c 'chmod 755 /data/local/tmp/scllqk-server; cd /data/local/tmp && nohup ./scllqk-server -l 0.0.0.0:33333 >/dev/null 2>&1 &'"
 adb forward tcp:33333 tcp:33333
 python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 ```
 
-产物只有 `scllqk-server` 一个文件需要部署 —— helper/agent 都是编译期内嵌资源，
-运行时走 memfd（实测：独立 helper 改名删除后 spawn 照常工作）。
+`drop_hooks` 是逗号分隔的字符串（不是枚举），可选：
+`jdwp` `interp` `oat` `pretty` `gc` `jdwpsym`；未知项由 `34b` 直接报错退出。
+
+## 三层魔改
+
+### 1. 行为层 —— 删掉 libart hook 安装器
+
+`scripts/34b-drop-libart-hooks.py` 按项删除 `frida-java-bridge` 里对 ART 的 hook 安装代码，
+每项可单独开关、fail loud，版本锁定 6.3.6：
+
+| 开关 | 删掉的东西 | 效果 |
+|---|---|---|
+| `jdwp` (E4/E6/E7) | `JdwpAdbState`、`startJdwp()`、`gRegistry` 相关探测 | 进程不再尝试启用 JDWP |
+| `interp` (E1) | `interpreter6DoCall` 解释器 hook | 解释执行阶段无 libart 改写 |
+| `oat` (E2) | `GetOatQuickMethodHeaderInlineCopies` 整段扫描（161 行） | 不再扫描 OAT 内联副本 |
+| `pretty` (E5) | `prettyMethod` 的 `Interceptor.attach` | 只留符号解析；代价是 `QuickDeliverException()` 空帧兜底消失 |
+| `gc` (E3) | GC 三处 hook（`RunFlipFunction` / `CopyingPhase` / `MarkingPhase` 整块 if/else） | 不再挂 GC 阶段回调 |
+| `jdwpsym` (E1b) | `gRegistry`/`gDebuggerActive` 符号表条目 + 重写 `requestDeoptimization` | `art::Dbg::` 字符串与 deopt 分支统一走 Instrumentation |
+
+判据是**字符串归零断言**，不是删了多少行（E5 只删 1 行、E3 删 24 行）。
+
+### 2. 名字层 —— 静态面去指纹
+
+| 脚本 | 改什么 | 量级 |
+|---|---|---|
+| `38-relabel-internal.py` | `Frida._java/_objc/_swift`、`_loadJava/_loadObjC/_loadSwift`（QuickJS + V8 两套引擎）、`…by frida-gadget` 文案、gadget 线程名 `frida-gadget` | server 4/4/4 + 6，agent 2/2/2 + 3，gadget 线程名 1 |
+| `39-patch-enum-nicks.py` | 枚举 nick 前缀 `FRIDA_`（5+1 字节）/ `GUM_`（3+1 字节）等长替换 | 155→2（保留 `FRIDA_V8_EXTRA_FLAGS`）、946→0 |
+| `41-patch-source-paths.py` | `__FILE__` 断言路径里的 `subprojects/frida-` 等长替换 | server 82 条/98 处，agent 30 条 |
+
+理由与边界：
+
+- 枚举 nick 来自 `g_enum_register_static`，只用于调试/反射；源码里没有
+  `g_enum_from_string` / `g_enum_get_value_by_nick` 调用，改名不影响查找；
+- 源码路径只出现在 `g_assertion_message`，不参与资源拼接；
+- `FRIDA_V8_EXTRA_FLAGS` 是真实环境变量（`gumv8scriptbackend.cpp` 的 `g_getenv`），整串保留；
+- `frida-ctrl` / `frida-context` / `frida-portal` 单独成串，来源未定（可能是线程名或文案），暂不动。
+
+### 3. SELinux 降级（B 方案）
+
+装了任何 Zygisk 实现（OnyxZygisk / ZygiskNext）后，KernelSU 会在 `post-fs-data` 往内核策略里
+加类型与 `execmem`，此后 `/sys/fs/selinux/policy` **读不到**（EINVAL），frida 原本的
+「给 memfd 打 `*_memfd` 标签」必然失败，表现为 `agent connection closed unexpectedly`。
+
+两处根因修复：
+
+1. `scripts/16-selinux-fallback.py`（改源码）：policy 读不到时跳过 `setfilecon`，
+   失败时打印真实原因；memfd 落到自身域（`u:r:ksu:s0`），顺带**少一个 `<label>_memfd` 指纹**；
+2. `scripts/37-gen-sepolicy.py`（生成 KSU 模块）：`su` + `ksu` 双域、补
+   `allow <dom> <dom> file {…}` 与 `process execmem`，并自带 `post-fs-data.sh` 自 apply
+   （该版 KSU 开机只应用 `type`，不应用 `allow`）。
+
+规则文件对 frida 版本不敏感：真正生效的是 4 条纯域级 `allow`，任何 16.x server 配任何一版 zip 都能跑。
 
 ## 目录
 
 ```
 scripts/
-  00-fetch-source.sh        拉源码 + 复制魔改工作树
-  10-source-mod.py          源码级魔改（10 组改动 + VERIFY 自检，任何一项 0 命中即退出）
-  15-rename-meson-refs.py   meson.build 引用的 scllqk-* 文件名对齐（10 的兜底）
-  20-build.sh               Docker 编译（铁律: --build=linux-x86_64 + 两次 export NDK）
+  00-fetch-source.sh        拉 16.5.7 源码 + 复制魔改树
+  10-source-mod.py          源码级魔改（10 组改动 + VERIFY 自检）
+  15-rename-meson-refs.py   meson 引用的 scllqk-* 文件名对齐
+  16-selinux-fallback.py    B 方案：policy 读不到时跳过 memfd 打标
+  20-build.sh               本地 Docker 编译（CI 用 20-build-native.sh）
   30-postbuild-patch.sh     补刀链总装 + 静态验证
-  31-patch-strings.py       gmain/gdbus 词边界 + Frida/ 头（等长铁律内置 assert）
-  32-patch-v2.py            JS 模块 ID + 带点/无点 GType 名随机化（seed 20260807）
-  33-patch-quark-pool.py    GError quark + pool- 前缀 + /frida- socket 边界正则
-  34-patch-java-bridge.py   Java/ObjC 层特征（npm 包）+ 删 runtime 中间产物强制重建
-  35-patch-symbols.py       static 函数名等长随机化（frida_*/gum_* ~400 处，dynsym 判定 + 残留硬检查）
-  40-verify-real-device.py  真机 8 项验收（含期望值对照 + 坑位提示）
-  selfguard.py              可选自保：strstr/memmem 盲 + memcpy 伪装（libart 读时还原磁盘字节）
-docker/Dockerfile           ubuntu22.04+python3.11+node20+NDK r25c（amd64 锁定）
-docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清单 / 混淆规则
+  31/32/33/35               字符串、GType、quark、static 符号等长随机化
+  34-patch-java-bridge.py   Java/ObjC 层 npm 包清洗
+  34b-drop-libart-hooks.py  按项删除 libart hook 安装器（行为层）
+  36-identity-config.py     生成 build-identity.json（身份词根）
+  37-gen-sepolicy.py        生成 KSU sepolicy 模块 zip
+  38-relabel-internal.py    JS 内部句柄 + gadget 文案/线程名
+  39-patch-enum-nicks.py    枚举 nick 前缀等长替换
+  40-verify-real-device.py  真机验收（枚举/spawn/attach/并发/RPC/异常/重连）
+  41-patch-source-paths.py  __FILE__ 路径里的 subprojects/frida-
+docs/                       原理 / 魔改点 / 验证 / wire 边界 / 坑清单 / Java 桥删项记录
 ```
 
-## 魔改范围一览（详见 docs/03-mod-points.md）
+## 验收矩阵（8T，Android 14 / API 34）
 
-| 层 | 改动 |
-|---|---|
-| 入口符号 | `frida_agent_main` → `scllqk_agent_main`（9+1 处，agent.vala 用 `[CCode(cname)]`） |
-| 线程名 | gum-js-loop/gmain/gdbus/pool-frida/pool-spawner/gum-%d 全清 → scllqk-worker 等 |
-| 端口 | 27042/27052 → 33333/33334 |
-| memfd | `memfd:scllqk-64.so`（-agent-64.so 后缀是特征，已去） |
-| HTTP | `Frida/` → 随机词根（server 侧 3 处）、WebSocket `/ws` **不改**（客户端预编译硬编码） |
-| frida:rpc | vala Base64 藏串 + JS join 防 esbuild 折叠 |
-| SELinux | frida_file/frida_memfd → scllqk_file/scllqk_memfd（规则表 4 处同步） |
-| Java 层 | FridaAnonymousClass/allocUtf8String('frida')/prefix:'frida' 全清 |
-| GType | 带点 Frida.* + 无点 FridaXXX/GumXXX + GLib-GIO 等长随机化（字母表排除 f/r/i/d/a） |
-| static 函数名 | frida_*/gum_* ~400 处等长随机化（35，dynsym 判定 + 残留候选硬检查） |
-| libart InlineHook | frida-java-bridge 固有行为（npm 依赖），产物侧不可改 → selfguard.py memcpy 伪装（读时还原磁盘 16 字节，实测 mem=disk） |
+| 项 | 构建 | 全链路 `accept3` | 专项 |
+|---|---|---|---|
+| E4 jdwp | `43187326560` | 10/10 | — |
+| E1 interp | `43208064848` | 10/10 | replace=1 ctor=1 native=1 |
+| E2 oat | `43211370221` | 10/10 | 四标记归零 |
+| E5 pretty | `43212616293` | 10/10 | 名字渲染 + 200 轮 JNI 异常 |
+| E3 gc | `43214721385` | 10/10 | 6 轮 GC pre=1 post=6 |
+| E1b jdwpsym | `43219096017` | 10/10 | deoptAll/deoptMethod/after 全 ok |
+| P1 名字层 | `43224258694` | 10/10 | Java getter 链无回归 |
+| P2 枚举 nick | `43227704843` | 10/10（重启后） | GUM_ 0 / FRIDA_ 只剩 V8 环境变量 |
 
-**有意保留**（客户端 wire 协议依赖，改 = 枚举/注入崩，实测清单见 docs/05-wire-boundary.md）：
-`re.frida.*` 接口名、`frida_promise_impl` 等客户端同串、编译路径、`frida_file` 运行时 label。
+`accept3` 十项：枚举进程/应用、spawn+Java+RPC、保活 6s、detach 原因、attach 运行中进程、
+两路并发、异常脚本容错、断开重连、清理。
+
+注意：反复 spawn 后 zygote 会残留坏状态，表现为子进程 `pre-initialized` 段 SIGSEGV、
+server 报 `TimedOutError`；**重启设备即恢复**，不是二进制回归（已用旧版二进制对照确认）。
+
+## 有意保留（客户端 wire 协议依赖）
+
+`re.frida.*` D-Bus 接口名、`frida:rpc`（运行时拼接）、`GET /ws`、`re.frida.Error.*`、
+`gum_*` C 符号面（CModule 靠 `dlsym` 解析，改名 = 废掉 CModule）。
+
+## 尚未覆盖
+
+- `gum_*` 758 处、`gdbus` 38 处、`frida-ctrl`/`frida-context`：收益低或代价高，暂不动；
+- 结构面：libart 段被改 `rwx`、`TracerPid`、`/proc/self/map_files` —— 属注入行为与内核视角，
+  字符串层无解，需要 KPM / 换载体；
+- API<30（Android 7–11）无真机可验：手头 8T=API 34、MI6=API 35。
 
 ## 免责声明
 
