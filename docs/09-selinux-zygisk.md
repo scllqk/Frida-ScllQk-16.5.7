@@ -1,0 +1,94 @@
+# 09 · Zygisk 与 frida 的 SELinux 冲突（必读）
+
+> 现象：装了任何 Zygisk 实现（OnyxZygisk / ZygiskNext …）之后，scllqk-server
+> 能启动、能监听、HTTP 也正常，但客户端一连接就 `Agent connection closed
+> unexpectedly`；换成官方 frida-server 同样失败。
+> 结论：**与 frida 版本、与魔改无关**，是 KernelSU 的 sepolicy 机制与 frida
+> 的运行时策略注入打架。
+
+## 一、因果链（2026-11-12 实测）
+
+```
+启用 Zygisk 实现（Onyx / ZygiskNext 都算）
+  → 它的 sepolicy.rule 由 KernelSU 在 post-fs-data 阶段打进内核策略
+     （Zygisk 必须往 zygote 注入 .so 并执行匿名内存，硬需求）
+  → 此后 /sys/fs/selinux/policy 读取返回 EINVAL
+     （stat 有大小 2166370 B，dd 读到 0 B）
+  → frida 启动时要读这份 policy，把自己的 <label>_memfd / <label>_file 类型
+     和 `domain self:process execmem` 规则写回内核；读不到就直接放弃
+  → agent memfd 打不上标签，内核日志：
+     SELinux: Context u:object_r:<label>_memfd:s0 is not valid (left unmapped)
+  → agent 加载失败 → 客户端看到 Agent connection closed
+```
+
+决定性证据：内核日志里出现的是**本版随机词根**（例如 `eqwksqze`），说明 frida
+确实尝试打标，只是类型不在策略里。
+
+对照：小米 6（无 KSU 策略补丁）上 `/sys/fs/selinux/policy` 可正常读，
+同一份二进制完整通过（枚举 / spawn / Java 3.5 万类 / RPC）。
+
+## 二、解法：独立 KSU 模块补规则
+
+不在 frida 侧改内核策略，而是由 root 侧在开机时把需要的类型和 allow 规则
+直接加进去 —— frida 的 `setfilecon` 就能成功。
+
+CI 每次构建都会用**同一份 `build-identity.json`** 生成：
+
+```
+frida_sepolicy-<label>.zip     ← KSU / APatch 直接刷
+  ├── module.prop
+  └── sepolicy.rule
+```
+
+`sepolicy.rule` 内容（`<label>` 为本版词根）：
+
+```
+type <label>_file file_type
+typeattribute <label>_file mlstrustedobject
+type <label>_memfd file_type
+typeattribute <label>_memfd mlstrustedobject
+
+allow su <label>_file dir { search }
+allow su <label>_file file { open read getattr execute map }
+allow su <label>_memfd file { open read write getattr execute map }
+allow su su process execmem
+```
+
+> 权限收窄到 `su` 域（frida 源码里那条是给 `domain` 全体的），不额外扩大攻击面。
+> server 从 `su` 起，够用；若日后要让 gadget 注入普通 App，需要再加
+> `allow untrusted_app ...`。
+
+### 部署
+
+```bash
+# 1. 刷模块（任选其一）
+#    a) root 管理器里"从本地安装"选 zip
+#    b) adb 手工放：
+adb push frida_sepolicy-<label>.zip /data/local/tmp/
+adb shell su -c 'ksud module install /data/local/tmp/frida_sepolicy-<label>.zip'
+#    或手工建目录：
+adb shell su -c 'mkdir -p /data/adb/modules/frida_sepolicy && \
+  unzip -o /data/local/tmp/frida_sepolicy-<label>.zip -d /data/adb/modules/frida_sepolicy'
+
+# 2. 必须重启（sepolicy.rule 只在 post-fs-data 阶段应用）
+adb reboot
+
+# 3. 验证
+adb shell su -c '/data/local/tmp/scllqk-server -l 0.0.0.0:33333 &'
+adb shell su -c 'grep -c memfd /proc/$(pidof scllqk-server)/maps'   # 应 > 0
+frida-ps -H 127.0.0.1:33333
+```
+
+### 注意
+
+- **必须与同版 server 配对**：`<label>` 每版构建都不同（深度随机化）。
+  用错版本的 zip，规则加的是别的类型名，等于没加。
+- 规则只在开机时应用，改完必须重启。
+- 规则写错可能影响开机策略加载。首次上机建议先在测试机验证；
+  出问题可 `adb shell su -c 'rm -rf /data/adb/modules/frida_sepolicy'` 后重启恢复。
+
+## 三、为什么不改成"frida 侧跳过打标"
+
+那是最初的方案 B：policy 读不到时跳过 `setfilecon`。它能消掉"静默断链"，
+但能否真正加载 agent 取决于 `su` 域是否已有 `execmem` —— 不可控。
+由 root 侧补规则是确定性的，所以作为主方案保留 B 作为后续降级项（让失败可诊断）。

@@ -162,3 +162,35 @@ jobs:
             *gc*)     grep -q RunFlipFunction "$JS" && { echo "✗ 残留 gc"; fail=1; } ;;
           esac
           exit $fail
+
+  sepolicy-module:
+    # 37 生成器的门禁：合成一份 identity，验证 module.prop / sepolicy.rule / zip
+    # 结构正确、类型名与 label 一致、必需规则不缺。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate + assert
+        run: |
+          set -e
+          python3 - <<'PY'
+          import json
+          json.dump({"roots": {"label": "abcdefg"}}, open("/tmp/id.json", "w"))
+          PY
+          python3 scripts/37-gen-sepolicy.py --identity /tmp/id.json --out /tmp/sepo
+          rule=/tmp/sepo/frida_sepolicy/sepolicy.rule
+          grep -q '^type abcdefg_file file_type' "$rule"
+          grep -q '^type abcdefg_memfd file_type' "$rule"
+          grep -q 'allow su abcdefg_memfd file' "$rule"
+          grep -q 'allow su su process execmem' "$rule"
+          grep -q '^id=frida_sepolicy' /tmp/sepo/frida_sepolicy/module.prop
+          unzip -l /tmp/sepo/frida_sepolicy-abcdefg.zip | grep -q module.prop
+          unzip -l /tmp/sepo/frida_sepolicy-abcdefg.zip | grep -q sepolicy.rule
+          # label 非法（含非字母）必须被拒绝
+          python3 - <<'PY'
+          import json
+          json.dump({"roots": {"label": "abc123"}}, open("/tmp/id_bad.json", "w"))
+          PY
+          if python3 scripts/37-gen-sepolicy.py --identity /tmp/id_bad.json --out /tmp/bad 2>/dev/null; then
+            echo "✗ 非字母 label 未被拒绝"; exit 1
+          fi
+          echo "sepolicy 模块生成器检查通过"

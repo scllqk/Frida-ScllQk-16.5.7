@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""生成独立的 KernelSU/APatch 模块：给 scllqk-server 补 SELinux 策略。
+
+为什么需要它
+------------
+frida 启动时会读 /sys/fs/selinux/policy、把自己的 `frida_memfd` / `frida_file`
+类型和 execmem 规则写回内核。但装了任何 Zygisk 实现（OnyxZygisk / ZygiskNext）
+之后，KernelSU 会在 post-fs-data 阶段把模块的 sepolicy.rule 打进内核策略，
+此后 selinuxfs 的 policy 读取返回 EINVAL —— frida 拿不到 policy 就无法注入类型，
+agent memfd 打标失败（内核日志 `Context u:object_r:<root>_memfd:s0 is not valid
+(left unmapped)`），客户端表现为 `Agent connection closed unexpectedly`。
+
+解法：让 frida 完全不需要改内核策略 —— 由本模块在开机时把这几个类型和 allow
+规则加进去，frida 的 setfilecon 就能成功。
+
+身份耦合（重要）
+----------------
+类型名带构建身份的词根（identity.json 的 roots.label），每版构建都不同。
+所以本脚本必须用**同一份 build-identity.json** 生成，zip 必须和同版二进制配对。
+
+用法
+----
+  python3 scripts/37-gen-sepolicy.py --identity build-identity.json --out dist
+产出
+----
+  <out>/frida_sepolicy/module.prop
+  <out>/frida_sepolicy/sepolicy.rule
+  <out>/frida_sepolicy-<label>.zip     （KSU/APatch 直接刷）
+"""
+import argparse
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+MODULE_ID = "frida_sepolicy"
+
+MODULE_PROP = """id={id}
+name=Frida SELinux Rules
+version={version}
+versionCode={version_code}
+author=ScllQk
+description=为 scllqk-server 补 SELinux 类型与 execmem 规则（label={label}），使 frida 无需改写内核策略即可加载 agent
+"""
+
+# 权限集合说明：
+#   dir search        —— 找 <root>_file 目录（helper/pipe 落地用）
+#   file open/read/getattr/execute/map —— 执行 agent .so
+#   memfd open/read/write/getattr/execute/map —— agent memfd 打标并映射
+#   process execmem   —— 允许映射可执行匿名/内存文件（frida 自己的规则表里是给 domain 的，
+#                        这里收窄到 su，不扩大攻击面）
+RULES_TEMPLATE = """# frida (scllqk) SELinux rules —— 由 scripts/37-gen-sepolicy.py 生成
+# label={label}   生成自 identity.json（与同版 scllqk-server 配对使用）
+#
+# 作用：让 frida 启动时不需要读 /sys/fs/selinux/policy 去改写内核策略。
+# 副作用：无。规则只授予 su 域必要的文件/内存映射权限。
+
+# ---- 类型定义（必须在使用之前）----
+type {label}_file file_type
+typeattribute {label}_file mlstrustedobject
+type {label}_memfd file_type
+typeattribute {label}_memfd mlstrustedobject
+
+# ---- 磁盘文件（helper / pipe 落地）----
+allow su {label}_file dir {{ search }}
+allow su {label}_file file {{ open read getattr execute map }}
+
+# ---- agent memfd（真正让 agent 起起来的那条）----
+allow su {label}_memfd file {{ open read write getattr execute map }}
+
+# ---- 可执行内存映射 ----
+allow su su process execmem
+"""
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--identity", default="build-identity.json")
+    ap.add_argument("--out", default="dist")
+    ap.add_argument("--version", default="1")
+    args = ap.parse_args()
+
+    ident = json.loads(Path(args.identity).read_text(encoding="utf-8"))
+    label = ident["roots"]["label"]
+    if not label.isalpha():
+        raise SystemExit(f"✗ label {label!r} 非纯字母，sepolicy 类型名不允许其它字符")
+
+    out = Path(args.out)
+    mod = out / MODULE_ID
+    mod.mkdir(parents=True, exist_ok=True)
+
+    (mod / "module.prop").write_text(
+        MODULE_PROP.format(id=MODULE_ID, version=args.version,
+                           version_code=args.version, label=label),
+        encoding="utf-8")
+    (mod / "sepolicy.rule").write_text(
+        RULES_TEMPLATE.format(label=label), encoding="utf-8")
+
+    # 刷机 zip：module.prop 必须在根层
+    zip_path = out / f"{MODULE_ID}-{label}.zip"
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(mod / "module.prop", "module.prop")
+        z.write(mod / "sepolicy.rule", "sepolicy.rule")
+
+    # 自检：类型名必须与实际二进制的词根一致（漏改会静默失效）
+    rule = (mod / "sepolicy.rule").read_text(encoding="utf-8")
+    for token in (f"type {label}_file file_type",
+                  f"type {label}_memfd file_type",
+                  f"allow su {label}_memfd file",
+                  "allow su su process execmem"):
+        if token not in rule:
+            raise SystemExit(f"✗ 生成的规则缺少: {token}")
+
+    print(f"✓ label={label}")
+    print(f"✓ {mod/'module.prop'}")
+    print(f"✓ {mod/'sepolicy.rule'}")
+    print(f"✓ {zip_path}  ({zip_path.stat().st_size} B)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

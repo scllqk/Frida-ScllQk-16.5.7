@@ -126,6 +126,15 @@ jobs:
           # 30 脚本内部 cd 到 out/ 相对路径运行补刀 —— 在树根执行即可
           bash scripts/30-postbuild-patch.sh --identity build-identity.json
 
+      - name: Generate KSU sepolicy module
+        # 独立 KSU/APatch 模块：把 <label>_file / <label>_memfd 类型和 execmem
+        # 规则在开机时打进内核策略，这样 frida 不必再读 /sys/fs/selinux/policy
+        # 去改写策略（装了 Zygisk 实现后那份文件读不出来，见 docs/09）。
+        run: |
+          mkdir -p dist
+          python3 scripts/37-gen-sepolicy.py --identity build-identity.json --out dist
+          unzip -l dist/frida_sepolicy-*.zip
+
       - name: Collect artifacts
         run: |
           mkdir -p dist
@@ -137,7 +146,8 @@ jobs:
           # (adb push out/scllqk-server /data/local/tmp/syshelperd)
           file dist/*
           ls -la dist/
-          md5sum dist/* | tee dist/md5sums.txt
+          # 只对文件做 md5（dist/ 里现在还有 frida_sepolicy/ 目录）
+          find dist -maxdepth 1 -type f -exec md5sum {} + | tee dist/md5sums.txt
 
       - name: Upload artifacts
         # 配额表 6-12 小时才刷新：配额满时上传失败不应拖红整个构建。
@@ -165,9 +175,16 @@ jobs:
             - 客户端版本必须匹配 16.5.7
             - 验收：`scripts/40-verify-real-device.py`
             - `build-identity.json`：本版身份词根与 seed（留档，便于复现/审计）
+            - `frida_sepolicy-<label>.zip`：**KSU/APatch 独立模块**，开机把
+              `<label>_file` / `<label>_memfd` 类型和 `execmem` 规则打进内核策略。
+              装了 Zygisk 实现（OnyxZygisk / ZygiskNext）后
+              `/sys/fs/selinux/policy` 读不出来，frida 无法自行注入类型，
+              agent 会以 `Agent connection closed unexpectedly` 失败 ——
+              刷这个模块即可解决。**必须与同版 server 配对**（label 每版不同）
           files: |
             dist/scllqk-server
             dist/scllqk-agent.so
             dist/scllqk-gadget.so
             dist/build-identity.json
+            dist/frida_sepolicy-*.zip
             dist/md5sums.txt
