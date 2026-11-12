@@ -169,6 +169,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: scllqk-16.5.7-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
+          # 必须显式指定，否则 GitHub 把 tag 打在默认分支 main 上：
+          # 从 feature 分支构建时 tag 会指向 main 的旧提交，拿 tag 复现得不到本次产物。
+          target_commitish: ${{ github.sha }}
           name: ScllQk frida 16.5.7 (${{ inputs.target_host || 'android-arm64' }})
           body: |
             ScllQk 反检测定制版 frida 16.5.7（GitHub Actions 原生编译）
