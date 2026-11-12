@@ -39,17 +39,12 @@ on:
         default: true
         type: boolean
       drop_hooks:
-        description: 'libart hook 安装器删除项（34b，逗号分隔；空=不删）'
+        description: 'libart hook 安装器删除项（34b，逗号分隔；none/空=不删）'
         required: false
         default: 'jdwp'
-        type: choice
-        options:
-          - none
-          - jdwp
-          - jdwp,interp
-          - jdwp,interp,oat
-          - jdwp,interp,oat,pretty
-          - jdwp,interp,oat,pretty,gc
+        # 用 string 而不是 choice：choice 每次加一项都要改 workflow 枚举，
+        # 且无法预知组合顺序；未知项由 34b 自己报错（fail loud）。
+        type: string
 
 permissions:
   contents: write
