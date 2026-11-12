@@ -73,6 +73,12 @@ jobs:
       - name: Run source mod + VERIFY
         run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
+      - name: Relabel JS internals (P1)
+        # gumjs 内部句柄 Frida._java/_objc/_swift 与 C 侧的 _loadJava/_loadObjC/_loadSwift
+        # 一律换成身份词根，顺带把 "…by frida-gadget" 这条错误文案改掉。
+        # 公开全局（Frida/Java/ObjC/Swift）与 wire 协议（re.frida.*、frida:rpc）不动。
+        run: python3 scripts/38-relabel-internal.py src/frida-mod --identity build-identity.json
+
       - name: SELinux fallback patch (B)
         # policy 读不到时跳过 memfd 打标，不再静默断链（见 docs/09）
         run: python3 scripts/16-selinux-fallback.py src/frida-mod --identity build-identity.json
@@ -124,6 +130,13 @@ jobs:
         run: |
           # 30 脚本内部 cd 到 out/ 相对路径运行补刀 —— 在树根执行即可
           bash scripts/30-postbuild-patch.sh --identity build-identity.json
+          # P1 名字层断言：gumjs 内部句柄旧名不应出现在产物里
+          for pat in Frida._java Frida._objc Frida._swift _loadJava _loadObjC _loadSwift frida-gadget; do
+            if grep -aq -- "$pat" out/scllqk-server out/scllqk-agent.so; then
+              echo "✗ 残留 $pat"
+              exit 1
+            fi
+          done
 
       - name: Generate KSU sepolicy module
         # 独立 KSU/APatch 模块：把 <label>_file / <label>_memfd 类型和 execmem
