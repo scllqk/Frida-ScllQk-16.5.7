@@ -216,7 +216,8 @@ jobs:
               装了 Zygisk 实现（OnyxZygisk / ZygiskNext）后
               `/sys/fs/selinux/policy` 读不出来，frida 无法自行注入类型，
               agent 会以 `Agent connection closed unexpectedly` 失败 ——
-              刷这个模块即可解决。**必须与同版 server 配对**（label 每版不同）
+              刷这个模块即可解决。规则对 frida 版本不敏感：真正生效的是
+              4 条纯域级 `allow`（su/ksu），与词根、server 版本无关。
           files: |
             dist/scllqk-server
             dist/scllqk-agent.so
