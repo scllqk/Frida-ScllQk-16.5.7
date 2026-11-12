@@ -75,6 +75,12 @@ allow ksu {label}_file file {{ open read getattr execute map }}
 allow su {label}_memfd file {{ open read write getattr execute map }}
 allow ksu {label}_memfd file {{ open read write getattr execute map }}
 
+# ---- 降级路径（frida 读不到 policy 时不打标，memfd 继承自身域类型）----
+#      B 补丁（scripts/16）在策略打不上时跳过 setfilecon，此时 memfd 的标签就是
+#      调用进程的域类型，所以必须额外放开 domain -> 自身类型 的 file 权限。
+allow su su file {{ open read write getattr execute map }}
+allow ksu ksu file {{ open read write getattr execute map }}
+
 # ---- 可执行内存映射 ----
 allow su su process execmem
 allow ksu ksu process execmem
