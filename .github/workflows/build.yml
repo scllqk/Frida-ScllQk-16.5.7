@@ -38,6 +38,18 @@ on:
         required: false
         default: true
         type: boolean
+      drop_hooks:
+        description: 'libart hook 安装器删除项（34b，逗号分隔；空=不删）'
+        required: false
+        default: 'jdwp'
+        type: choice
+        options:
+          - none
+          - jdwp
+          - jdwp,interp
+          - jdwp,interp,oat
+          - jdwp,interp,oat,pretty
+          - jdwp,interp,oat,pretty,gc
 
 permissions:
   contents: write
@@ -99,6 +111,13 @@ jobs:
           # 34 改 build 目录 node_modules（npm 拉取的 frida-java/objc-bridge），
           # 删 runtime 中间产物强制重编 —— node_modules 不是 ninja 依赖
           python3 scripts/34-patch-java-bridge.py src/frida-mod --identity build-identity.json
+          # 34b 删 libart hook 安装器（行为层减面），逐项可开关
+          ITEMS="${{ inputs.drop_hooks || 'jdwp' }}"
+          if [ "$ITEMS" != "none" ]; then
+            python3 scripts/34b-drop-libart-hooks.py src/frida-mod --items "$ITEMS"
+          else
+            echo "drop_hooks=none —— 跳过 34b"
+          fi
           cd src/frida-mod/build
           make -j"$(nproc)"
 

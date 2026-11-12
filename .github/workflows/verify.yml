@@ -103,3 +103,62 @@ jobs:
           # 真实 gumprocess.h 里必须有我们的声明，且带 GUM_API
           grep -q 'GUM_API const gchar \* gum_thread_name_pick' gum/gumprocess.h
           echo "真实 gum 头文件 include 链检查通过"
+
+  java-bridge-hooks:
+    # 34b 的快速门禁：不编译 frida，只拉 frida-java-bridge 6.3.6 原件，
+    # 逐项跑删除 + node --check + 标记归零断言。约 1 分钟。
+    # 目的：别等 90 分钟全量编译才发现补丁逻辑对不上源码结构。
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        items: [jdwp, interp, oat, pretty, gc, 'jdwp,interp,oat,pretty,gc']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install frida-java-bridge 6.3.6 (exact, as frida 16.5.7 pins)
+        run: |
+          set -e
+          mkdir -p "$RUNNER_TEMP/jb"
+          cd "$RUNNER_TEMP/jb"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund frida-java-bridge@6.3.6
+          node -e "console.log('version', require('./node_modules/frida-java-bridge/package.json').version)"
+          test -f node_modules/frida-java-bridge/lib/android.js
+
+      - name: Drop libart hook installers (${{ matrix.items }})
+        run: |
+          set -e
+          python3 scripts/34b-drop-libart-hooks.py --dir "$RUNNER_TEMP/jb/node_modules" \
+            --items "${{ matrix.items }}"
+          JS="$RUNNER_TEMP/jb/node_modules/frida-java-bridge/lib/android.js"
+          node --check "$JS"
+
+      - name: Assert markers gone
+        run: |
+          set -e
+          JS="$RUNNER_TEMP/jb/node_modules/frida-java-bridge/lib/android.js"
+          fail=0
+          # 替换表必须始终保留，否则 Java.perform 立刻 missing argument
+          grep -q ensureArtKnowsHowToHandleReplacementMethods "$JS" || { echo "✗ 替换表被误删"; fail=1; }
+          case "${{ matrix.items }}" in
+            *jdwp*)   for t in JdwpAdbState jdwpSessions startJdwp makeSocketPair makeJdwpOptions; do
+                        grep -q "$t" "$JS" && { echo "✗ 残留 $t"; fail=1; }; done ;;
+          esac
+          case "${{ matrix.items }}" in
+            *interp*) grep -q instrumentArtMethodInvocationFromInterpreter "$JS" && { echo "✗ 残留 interp"; fail=1; } ;;
+          esac
+          case "${{ matrix.items }}" in
+            *oat*)    grep -q GetOatQuickMethodHeaderInlineCopies "$JS" && { echo "✗ 残留 oat"; fail=1; } ;;
+          esac
+          case "${{ matrix.items }}" in
+            *pretty*) grep -q 'prettyMethod.impl' "$JS" && { echo "✗ 残留 pretty"; fail=1; } ;;
+          esac
+          case "${{ matrix.items }}" in
+            *gc*)     grep -q RunFlipFunction "$JS" && { echo "✗ 残留 gc"; fail=1; } ;;
+          esac
+          exit $fail
