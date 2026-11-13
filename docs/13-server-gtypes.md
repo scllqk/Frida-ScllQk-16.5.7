@@ -1,0 +1,86 @@
+# 13. server/agent 名字层（P4 / P5）
+
+gadget 侧的名字层由 `46-patch-gadget-gtypes.py` 收尾后，server 与 agent 里还剩同一
+类串。本文件记录它们的来源、批次划分与验收口径。
+
+## 为什么 agent 必须一起改
+
+server 启动时把 agent 以 memfd 形式注入目标进程（`--asset-root` / `agent-path`），
+agent 的字符串会原样出现在被注入进程的 `maps` 里。只改 server 不改 agent，等于
+把特征搬到了另一个文件里。
+
+## 实测残留（P3 产物，2026-11-13）
+
+| 串 | server | agent | 本质（抽样确认） |
+|---|---:|---:|---|
+| `subprojects` | 98 | 30 | `__FILE__` 断言路径，如 `../subprojects/qpwzs-core/src/...` |
+| `gdbus` | 38 | 10 | GLib 源文件名（`gdbuserror.c`…）+ 日志域 |
+| `bindings/gumjs/gumv8` | 32 | 16 | V8 后端源文件路径 |
+| `GDBusProxy` | 8 | 2 | GType 名 |
+| `GDBusProxyFlags` | 4 | 1 | GType 名（必须先于 `GDBusProxy` 替换） |
+| `GLib-GObject` | 4 | 1 | GLib log domain |
+| `org_gtk_gdbus_general` | 4 | 1 | GVariant 接口名（跟随 `gdbus` 词根） |
+| `base-agent-session.vala` | 2 | 1 | `__FILE__` 断言路径 |
+
+抽样方式：按可打印串切分后取包含目标串的完整字符串，确认全部是路径 / GType /
+log domain，没有一处是运行时查找键。`frida-core` 在 P3 里已被 `41` 一起改成
+`qpwzs-core`，此处为 0。
+
+## 批次
+
+| 批次 | 内容 | 理由 |
+|---|---|---|
+| **P4** | `gdbus`、`GDBusProxy`、`GDBusProxyFlags`、`GLib-GObject`、`org_gtk_gdbus_general`、`base-agent-session.vala` | 纯 GLib/GType 面，不参与任何查找；先上，单独验收 |
+| **P5** | `subprojects`、`bindings/gumjs/gumv8` | 路径面。历史上整体替换 `subprojects` 让 server 的 spawn 直接 `connection closed`，必须单独一版并以 spawn 为准 |
+
+## 替换规则
+
+`48-patch-gtypes-server.py`：
+
+- **逐字符保形**：字母→同大小写随机字母，数字→随机数字，`/ - _ .` 原样保留。
+  长度、大小写形态、路径分隔都不变，所以 ELF 偏移、重定位、字符串池布局不动。
+- 词根由 `build-identity.json` 的 `seed` 经 blake2b 派生；映射写
+  `dist/gtypes-server.json` 随 Release 发布，`--check` 复用它，保证同一次构建内
+  可复现。
+- 长串优先：`GDBusProxyFlags` 先于 `GDBusProxy`，否则后者会把前者吃成
+  `<new>Flags`。
+- `org_gtk_gdbus_general` 跟随 `gdbus` 词根（`org_gtk_<token>_general`）。
+- 映射表存在即复用。**不要**在第二次运行时重新派生：`shape_like` 会为躲开
+  "已经写进二进制的新词"而换一套词根，既不幂等，也会让 `--check` 对着错的表验。
+
+## CI 接线
+
+P4 在 `41-patch-source-paths.py` 之后、KSU sepolicy 之前执行，随后是双向断言：
+
+- 六个旧串在 server/agent 里必须为 0；
+- 映射表里的每个新词必须真实出现（防"替换了个空"）；
+- 再跑一次 `--check`；
+- 文件大小与执行前一致（脚本内部断言）。
+
+`subprojects/frida-`、`GUM_`、`FRIDA_`（仅允许 V8 环境变量）、`Frida._java` 等
+P1–P3 断言仍在同一 job 里，顺序不变。
+
+## 验收
+
+静态（CI）：
+
+```bash
+for s in gdbus GDBusProxy GDBusProxyFlags GLib-GObject; do
+  grep -a -c "$s" dist/scllqk-server   # 期望 0
+done
+```
+
+真机（P4 必做，P5 加做 spawn 压测）：
+
+1. `accept3.py` 10 项全绿（枚举 / attach / spawn / RPC / 并发 / 重连 / detach）；
+2. `accept-e1`（replacement 三件套）、`accept-deopt`；
+3. 一次 Java 未捕获异常，确认崩溃栈仍带方法名（ART 路径没被影响）；
+4. `ps -T` / `/proc/<pid>/task/*/comm` 无 `gdbus`、`frida` 类线程名。
+
+## 不做
+
+- **B1–B3 / D1**：行为层。server 要跑 spawn，而 8T 上反复 spawn 本身就会把
+  zygote 搞崩（见 docs/06、docs/12），再叠信号表改动无法归因。gadget 侧已单独
+  验证并冻结。
+- **`re.frida.*` / `frida:rpc` / `Frida.*` / `gum_*`**：协议与 CModule 契约，
+  改了直接不可用。
