@@ -217,3 +217,34 @@ TracerPid: 0
 
 `47` 的第二次构建只跑到 46，gadget 里还留 `/frida/frida/` x3。已让 47 在 46 之后
 调用 49 并复用 `dist/gtypes-p6.json`，断言补 4 条，下一次构建起三件套一致。
+
+## P6 收尾：gadget 补齐（run 43375478384）
+
+`47` 补跑 49 之后重建，三件套现在一致：
+
+| 文件 | 大小 | md5 |
+|---|---|---|
+| `scllqk-server` | 56,524,880 | `0eec9ddbdc9b175b9ccbc48607616742` |
+| `scllqk-gadget.so` | 25,666,576 | `581836b7d2b98edba572970a419fa847` |
+
+P6 映射：`/frida/frida/ → /nibsb/nibsb/`、`frida_context → zrdeo_context`、
+`_frida_worker_runtime.js → _koarn_worker_runtime.js`、`_on_frida_thread → _on_itdkj_thread`。
+server / agent / gadget 三处旧串全部为 0，新词落地（server 10/3/2/1，gadget 3/1/1/1）。
+
+真机：
+
+| 项 | 结果 |
+|---|---|
+| server `accept3`（pid 21377，sha `0c44e736…`） | 10/10 PASS，spawn pid=21452 classes=28295、attach 27,660 类、重连 332 进程 |
+| gadget（模块内 `libscllqk.so`，sha `7997a228…`） | injected → 14725 → attach：classes 28,317、`StringBuilder.append` replacement 命中 1；线程 `wrkr-hvjhvb / vehpe / kqnqysb / sauAar`，无 frida/gum 名；maps 为 `/data/data/<pkg>/libscllqk.so (deleted)` |
+
+模块内所有 per-app payload 同步换成同一份 `7997a228`（config 名不动），
+`config.json` 已还原成测试前的 5 条。
+
+## 12:54 设备事故：zygote32 SIGSEGV（非本次改动）
+
+- `Process name: zygote`，pid 1104，ABI arm，`signal 11 SEGV_ACCERR`，**只有 1 帧**，
+  `#00 pc 0001b730 /system/lib/libui.so`，栈已损坏
+- `SYSTEM_RESTART` 9→9，uptime 连续（未重启），`zygote64`(1100) 仍活，`zygote32` 消失
+- 事故后 P6b server 的 `accept3` 仍 10/10，说明 64 位路径正常
+- 该形态在本机历史上出现过多次（含旧验收版二进制），**32 位 zygote 需重启恢复**
