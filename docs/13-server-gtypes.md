@@ -150,3 +150,32 @@ base-agent-session.vala=0  GUM_=0  FRIDA_=2(=V8)  frida-gadget=0  Frida._java=0
 `TransportError: the connection is closed` → `ServerNotRunningError`。
 判据：设备上 `pidof scllqk-*` 还在、`ss -lntp` 还在监听，就是传输入口丢了，
 `adb forward --remove-all && adb forward tcp:33333 tcp:33333` 即可，不用重启 server。
+
+## 运行时面复核（P5 server 注入后）
+
+对 `com.oneplus.calculator`（pid 29913）attach 后读 `/proc`：
+
+```
+/memfd:yyyzcbe (deleted)          ← agent 的 memfd 名，身份词根
+线程：wrkr-yqhesx / nwhxx / ehbbv / sauAar
+TracerPid: 0
+```
+
+`gum-js-loop`、`gmain`、`gdbus`、`frida-*` 均未出现。也就是说 server 侧现在
+**静态字符串**只剩协议与 API 面，**运行时**只剩身份词根。
+
+## 剩下的 300 条 frida 串（P6 候选，暂不做）
+
+| 类别 | 数量 | 结论 |
+|---|---:|---|
+| `re.frida.*`（D-Bus 接口/错误） | 76 | 协议契约，动不得 |
+| `frida_<label>_*` Vala 断言/方法名 | 98 | 可能是 GType / 方法名字符串，改名需先确认没有 `g_type_from_name` 查找 |
+| `/re/frida/*` D-Bus 对象路径 | 27 | 客户端（stock 16.5.7 CLI）会用到，动不得 |
+| `Frida.*` JS API | 17 | 契约 |
+| `/frida/frida/` 构建期绝对路径 | 10 | 纯泄露，可等长改，零风险 |
+| `frida_context != null` 断言 | 3 | 纯文案 |
+| `/_frida_worker_runtime.js` | 2 | sourceURL，改了只影响调试显示 |
+| `frida_*_schedule_on_frida_thread` | 1 | 纯文案 |
+
+要再往下走，只有「10 + 3 + 2 + 1」这 16 条是零风险的；98 条 Vala 名与 66 条类型名
+需要先确认运行时没有按名字查找，否则会像 `re.frida.server` 那次一样把握手搞坏。
