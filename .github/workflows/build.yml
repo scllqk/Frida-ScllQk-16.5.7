@@ -213,6 +213,32 @@ jobs:
             --identity build-identity.json --map dist/gtypes-p5.json --batch p5 --check
           ls -l out/scllqk-server out/scllqk-agent.so
 
+      - name: 'Patch misc strings (P6: build path / assert text / sourceURL)'
+        # 四条零风险杂项：/frida/frida/ 构建路径、frida_context 断言文案、
+        # _frida_worker_runtime.js sourceURL、_on_frida_thread 后半段。
+        # 不碰 re.frida.*（协议）、/re/frida/*（D-Bus 对象路径）、Frida.*（JS API）、
+        # frida_<label>_*（Vala 断言名，可能被 GType 按名查找）、gum_*（CModule dlsym）。
+        run: |
+          python3 scripts/49-patch-misc-strings.py \
+            out/scllqk-server out/scllqk-agent.so \
+            --identity build-identity.json --map dist/gtypes-p6.json
+          cnt() { { grep -a -o -F -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
+          for f in out/scllqk-server out/scllqk-agent.so; do
+            for pat in /frida/frida/ frida_context _frida_worker_runtime.js _on_frida_thread; do
+              n=$(cnt "$pat" "$f"); if [ "$n" != "0" ]; then echo "✗ $f 残留 $pat x$n"; exit 1; fi
+            done
+          done
+          # 新词至少要在 server 上真实出现（agent 里不一定有 schedule 串）
+          for new in $(python3 -c 'import json,sys;print(" ".join(json.load(open(sys.argv[1])).values()))' dist/gtypes-p6.json); do
+            if [ "$(cnt "$new" out/scllqk-server)" = "0" ]; then
+              echo "✗ server 缺少新词 $new"; exit 1
+            fi
+          done
+          python3 scripts/49-patch-misc-strings.py \
+            out/scllqk-server out/scllqk-agent.so \
+            --identity build-identity.json --map dist/gtypes-p6.json --check
+          ls -l out/scllqk-server out/scllqk-agent.so
+
       - name: Generate KSU sepolicy module
         # 独立 KSU/APatch 模块：把 <label>_file / <label>_memfd 类型和 execmem
         # 规则在开机时打进内核策略，这样 frida 不必再读 /sys/fs/selinux/policy
@@ -321,6 +347,7 @@ jobs:
             dist/scllqk-gadget.so
             dist/gtypes-server.json
             dist/gtypes-p5.json
+            dist/gtypes-p6.json
             dist/gadget-gtypes.json
             dist/build-identity.json
             dist/frida_sepolicy-*.zip
