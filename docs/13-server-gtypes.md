@@ -84,3 +84,34 @@ done
   验证并冻结。
 - **`re.frida.*` / `frida:rpc` / `Frida.*` / `gum_*`**：协议与 CModule 契约，
   改了直接不可用。
+
+## P4 落地结果（run 43361187942）
+
+| 项 | 值 |
+|---|---|
+| commit | `138cafa` |
+| Release | `scllqk-16.5.7-android-arm64-43361187942` |
+| server | 56,524,880 B，sha256 `62395d3b925c46df…`，md5 `0d0a971255ed2b57…` |
+| gadget | 25,666,576 B，md5 `e5afc6892d412a20…` |
+| 映射 | `gtypes-server.json`：`gdbus→mtpdl`、`GDBusProxy→CJOivPyxik`、`GDBusProxyFlags→AYSdhQzmyiYiwra`、`GLib-GObject→JBqg-XSnsqwo`、`org_gtk_gdbus_general→org_gtk_mtpdl_general`、`base-agent-session.vala→ifro-muytf-enhbvwj.uujg` |
+
+静态（本地复核下载到的 Release 资产）：
+
+```
+gdbus=0 GDBusProxy=0 GDBusProxyFlags=0 GLib-GObject=0
+org_gtk_gdbus_general=0 base-agent-session.vala=0
+GUM_=0 FRIDA_=2(=V8 变量) subprojects/frida-=0 Frida._java=0 frida-gadget=0
+新词计数：gdbus 38 / GDBusProxy 4 / GDBusProxyFlags 4 / GLib-GObject 4 /
+          org_gtk_* 4 / base-agent-session.vala 2
+```
+
+真机（8T / Android 14 / KSU，server pid 27540，`/proc/27540/exe` sha256 与本地一致）：
+
+| 套件 | 结果 |
+|---|---|
+| `accept3` | **10/10 PASS**：309 进程 / 46 应用 / spawn pid=27610 classes=28295 rpc=pong:arm64 add=42 / 保活 6 s / detach=application-requested / attach 27661 类 / 并发两路 / 异常容错 / 重连 311 进程 |
+| `accept-e1` | PASS，`{replace:1, ctor:1, native:1}` |
+| `accept-deopt` | PASS，`deoptAll=ok deoptMethod=ok after=ok:11` |
+| 设备态 | `am start` 正常、uptime 4:25、无 zygote 异常 |
+
+结论：P4 可以冻结，P5（`subprojects` / `bindings/gumjs/gumv8`）待单独一版。
