@@ -179,3 +179,41 @@ TracerPid: 0
 
 要再往下走，只有「10 + 3 + 2 + 1」这 16 条是零风险的；98 条 Vala 名与 66 条类型名
 需要先确认运行时没有按名字查找，否则会像 `re.frida.server` 那次一样把握手搞坏。
+
+## P6：零风险杂项字符串（run 43372411758）
+
+四条，全部等长、纯字符串池，不碰协议/GType/符号：
+
+| 旧串 | 位置 | server | agent |
+|---|---|---:|---:|
+| `/frida/frida/` | 构建机路径（gettext locale 目录） | 10 | 3 |
+| `frida_context` | 断言文案 `frida_context != null` | 3 | 1 |
+| `_frida_worker_runtime.js` | script sourceURL | 2 | 1 |
+| `_on_frida_thread` | `frida_<label>_schedule_on_*` 后半段 | 1 | 0 |
+
+映射（本次构建）：`/vipvd/vipvd/`、`kiphw_context`、`_gdtiw_worker_runtime.js`、`_on_jmcxk_thread`。
+
+刻意不动的：`re.frida.*`（76）、`/re/frida/*` D-Bus 路径（27）、`Frida.*`（17）、
+`frida_<label>_*` Vala 断言名（98，可能被 GType 按名查找）、`gum_*`（CModule dlsym）。
+
+真机（`scllqk-p6` pid 9655，exe sha `5b2fb68c…`）：
+
+| 套件 | 结果 |
+|---|---|
+| `accept3` | **10/10 PASS**（spawn pid=10766 classes=28295 / attach systemui 46,465 类 / 并发两路 / 重连 315 进程） |
+| `accept-e1` / `accept-e3` / `accept-e5b` / `accept-deopt` | 全 PASS |
+
+### 同一时段的一次设备事故（与 P6 无关，需记录）
+
+13:54:15，**32 位 zygote**（pid 1104）SIGSEGV：`SEGV_ACCERR`，只有 1 帧，
+`#00 pc 0001b730 /system/lib/libui.so`，栈已损坏；`pidof zygote` 之后为空、`zygote64` 仍活，
+`SYSTEM_RESTART` 计数 9→9 未变、uptime 连续（无重启）。
+
+这是这条 8T 线（Mystic 内核 + KSU + Zygisk 实现）反复出现过的同一形态，之前在三份不同
+二进制（含三天前验收版）上都出现过。之后的 `accept3` 依旧 10/10，说明 64 位路径正常；
+`zygote32` 要等重启才会恢复。
+
+### gadget 漏跑 P6（已在 0046de2 修）
+
+`47` 的第二次构建只跑到 46，gadget 里还留 `/frida/frida/` x3。已让 47 在 46 之后
+调用 49 并复用 `dist/gtypes-p6.json`，断言补 4 条，下一次构建起三件套一致。
