@@ -55,10 +55,13 @@ bash scripts/30-postbuild-patch.sh --identity "$IDENTITY"
 python3 scripts/39-patch-enum-nicks.py out/scllqk-gadget.so --identity "$IDENTITY"
 python3 scripts/41-patch-source-paths.py out/scllqk-gadget.so --identity "$IDENTITY"
 
-echo "==> [8/9] gadget gtypes（46）"
+echo "==> [8/9] gadget gtypes（46）+ 杂项字符串（49）"
 mkdir -p dist
 python3 scripts/46-patch-gadget-gtypes.py out/scllqk-gadget.so \
     --identity "$IDENTITY" --map dist/gadget-gtypes.json
+# 复用 server 那一份 P6 映射，保证三件套用同一套词根
+python3 scripts/49-patch-misc-strings.py out/scllqk-gadget.so \
+    --identity "$IDENTITY" --map dist/gtypes-p6.json
 
 echo "==> [9/9] 断言"
 cp out/scllqk-gadget.so dist/scllqk-gadget.so
@@ -67,7 +70,8 @@ cnt() { { grep -a -o -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
 
 fail=0
 for pat in subprojects GDBusProxy GDBusProxyFlags GLib-GObject base-agent-session.vala \
-           frida_gadget gadget.vala lib/gadget GUM_ frida-gadget; do
+           frida_gadget gadget.vala lib/gadget GUM_ frida-gadget \
+           /frida/frida/ frida_context _frida_worker_runtime.js _on_frida_thread; do
     n=$(cnt "$pat" dist/scllqk-gadget.so)
     if [ "$n" != "0" ]; then
         echo "✗ gadget 里仍有 $pat x$n"
