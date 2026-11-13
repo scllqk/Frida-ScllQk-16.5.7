@@ -248,3 +248,21 @@ server / agent / gadget 三处旧串全部为 0，新词落地（server 10/3/2/1
 - `SYSTEM_RESTART` 9→9，uptime 连续（未重启），`zygote64`(1100) 仍活，`zygote32` 消失
 - 事故后 P6b server 的 `accept3` 仍 10/10，说明 64 位路径正常
 - 该形态在本机历史上出现过多次（含旧验收版二进制），**32 位 zygote 需重启恢复**
+
+## 重启后复测（14:30，uptime 90 s 起步）
+
+设备重启后 `zygote`(32 位) 与 `zygote64` 都回来了（pid 1103 / 1102）。同一份
+`43375478384` 产物重跑：
+
+| 项 | 结果 |
+|---|---|
+| `accept3` | **10/10 PASS**：329 进程 / spawn pid=12188 classes=28295 `pong:arm64` `add=42` / attach 27,400 类 / 并发两路 / 重连 334 进程 |
+| `accept-e1` / `accept-e3` / `accept-e5b` / `accept-deopt` | 全 PASS |
+| gadget（模块 `libscllqk.so` sha `7997a228…` = Release 同名文件） | injected → 14725 → attach：classes 28,317、replacement 命中 1；线程 `wrkr-hvjhvb / vehpe / sauAar` |
+| 稳定性 | 开测前 restarts=10 tombstones=61 → 收尾仍 10/61，uptime 连续（246 s，无重启） |
+
+> 复测脚本里的健康检查写死了 `pidof scllqk-p5`，这轮跑的是 p6b，所以日志里
+> `server=DEAD` 是误报；端口 `listen=1` 与 server 实际 pid 都正常。
+
+现场：`config.json` 已还原（coolapk / canvasresources / opbackup / note / hfbank 五条），
+calculator 已移除并 force-stop，14725 forward 已回收；`scllqk-p6b` 仍在 33333 监听。
