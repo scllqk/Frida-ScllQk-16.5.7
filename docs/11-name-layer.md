@@ -58,9 +58,19 @@ P1 旧名（Frida._java 等 7 个）必须为 0
 |---|---|---|
 | P1 | ✅ | ✅ `accept3` 10/10（Java getter 链、spawn、replace、deopt） |
 | P2 | ✅ | ✅ `accept3` 10/10（重启设备后复测） |
-| P3 | ✅ | ❌ **未完成**：设备 zygote 被反复 spawn 探测搞崩，先记录，待重启后补验 |
+| P3 | ✅ | ✅ `accept3` 10/10（2026-11-13 重启后干净复测，spawn 28295 类 / attach 27661 类 / RPC pong） |
 
-P3 是纯字符串替换（不改代码路径），风险理论上最低，但**在真机跑通之前不写"已验证"**。
+P3 是纯字符串替换（不改代码路径），真机 `accept3` 10/10 通过（构建 `43236704334`，server sha `50270f6d…`）。
+
+### 附：`accept-e5` 的两条错误文案断言不可靠
+
+`/tmp/accept-e5.py` 里有两条断言（异常栈要含 `parseInt`、错误信息要含 `noSuchMethodHere`）在
+**同一份曾经记录为 PASS 的 E5 二进制（`8cf8cd6c…`）上现在也复现失败**，报的是
+`TypeError: not a function` / 只有 `NumberFormatException` 的 message。
+
+同一二进制前后结论不一致 → 这两条断言测的是 QuickJS 的报错措辞，不是我们的改动，
+不能作为回归判据。功能面（反射类名/方法名/`toString`、replacement、进程存活、200 轮
+原生线程 JNI 异常不崩）全部通过，`accept-e5b` 也 PASS。
 
 ## 设备态坑：zygote 会被 spawn 探测搞崩
 
