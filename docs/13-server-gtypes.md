@@ -115,3 +115,38 @@ GUM_=0 FRIDA_=2(=V8 变量) subprojects/frida-=0 Frida._java=0 frida-gadget=0
 | 设备态 | `am start` 正常、uptime 4:25、无 zygote 异常 |
 
 结论：P4 可以冻结，P5（`subprojects` / `bindings/gumjs/gumv8`）待单独一版。
+
+## P5 落地结果（run 43367919565）
+
+| 项 | 值 |
+|---|---|
+| commit | `6c30edf` |
+| Release | `scllqk-16.5.7-android-arm64-43367919565` |
+| server | 56,524,880 B，sha256 `1fcf1db0fd44ea85…`，md5 `5481affeb2c6b619…` |
+| gadget | 25,666,576 B，md5 `7c64ebb6b3f2c74b…` |
+| 映射 | `subprojects→zoyjnhtvdll`、`bindings/gumjs/gumv8→ezwpnijs/vqmcw/aozk9` |
+
+静态（Release 资产复核）：
+
+```
+subprojects=0  bindings/gumjs/gumv8=0  gdbus=0  GDBusProxy=0  GLib-GObject=0
+base-agent-session.vala=0  GUM_=0  FRIDA_=2(=V8)  frida-gadget=0  Frida._java=0
+新词计数：zoyjnhtvdll 98 / ezwpnijs/vqmcw/aozk9 32 / org_gtk_yzbkt_general 4 …
+```
+
+真机（8T / Android 14 / KSU，server pid 28934，`/proc/28934/exe` sha256 与本地一致）：
+
+| 轮次 | 结果 |
+|---|---|
+| 第 1 轮 `accept3` | 前 7 项 PASS（含 **spawn classes=28295 / rpc=pong:arm64 / add=42**），第 8 项 `TransportError: the connection is closed`，随后 `ServerNotRunningError` |
+| 现场核查 | p5 进程 28934 仍存活、33333 仍在监听、设备 uptime 4:53 正常 → **是无线 adb forward 掉了**，不是 server 崩 |
+| 第 2 轮（重建 forward） | **10/10 PASS**：311 进程 / spawn pid=29368 / attach 27,661 类 / 并发两路 / 异常容错 / 重连 312 进程 |
+| `accept-e1` | PASS `{replace:1, ctor:1, native:1}` |
+| `accept-deopt` | PASS |
+
+### 运维提醒
+
+无线 adb（`adb connect <ip>:5555`）在跑多套测试时会静默掉 forward，表现为
+`TransportError: the connection is closed` → `ServerNotRunningError`。
+判据：设备上 `pidof scllqk-*` 还在、`ss -lntp` 还在监听，就是传输入口丢了，
+`adb forward --remove-all && adb forward tcp:33333 tcp:33333` 即可，不用重启 server。
