@@ -166,7 +166,20 @@ def main():
     ap.add_argument("--print", action="store_true", help="打印到 stdout")
     args = ap.parse_args()
 
-    ident = build(args.seed)
+    # 词根互为子串是概率事件（例如 5 字词恰好落在 7 字词内部）。
+    # 显式 seed 时必须失败得响；缺省 seed 下重抽即可，不该让整条 CI 随机红。
+    if args.seed is None:
+        last = None
+        for _ in range(40):
+            try:
+                ident = build(None)
+                break
+            except SystemExit as e:  # 词根互为子串 → 换一个环境 seed 重试
+                last = e
+        else:
+            raise SystemExit(f"[FAIL] 连续 40 次都撞词根，放弃：{last}")
+    else:
+        ident = build(args.seed)
 
     out = os.path.abspath(args.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
