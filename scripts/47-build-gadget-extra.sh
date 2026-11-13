@@ -62,18 +62,21 @@ python3 scripts/46-patch-gadget-gtypes.py out/scllqk-gadget.so \
 
 echo "==> [9/9] 断言"
 cp out/scllqk-gadget.so dist/scllqk-gadget.so
+# grep 无命中时 exit 1，在 pipefail 下会直接中断脚本 —— 统一用 cnt() 包一层
+cnt() { { grep -a -o -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
+
 fail=0
 for pat in subprojects GDBusProxy GDBusProxyFlags GLib-GObject base-agent-session.vala \
            frida_gadget gadget.vala lib/gadget GUM_ frida-gadget; do
-    n=$(grep -a -o -- "$pat" dist/scllqk-gadget.so | wc -l)
+    n=$(cnt "$pat" dist/scllqk-gadget.so)
     if [ "$n" != "0" ]; then
         echo "✗ gadget 里仍有 $pat x$n"
         fail=1
     fi
 done
 # FRIDA_ 只允许剩 V8 环境变量；上面按 0 断言，这里单独放宽
-allowed=$(grep -a -o "FRIDA_V8_EXTRA_FLAGS" dist/scllqk-gadget.so | wc -l)
-actual=$(grep -a -o "FRIDA_" dist/scllqk-gadget.so | wc -l)
+allowed=$(cnt "FRIDA_V8_EXTRA_FLAGS" dist/scllqk-gadget.so)
+actual=$(cnt "FRIDA_" dist/scllqk-gadget.so)
 if [ "$allowed" != "$actual" ]; then
     echo "✗ FRIDA_ 残留 $actual 处，允许 $allowed 处（仅 V8 环境变量）"
     fail=1
