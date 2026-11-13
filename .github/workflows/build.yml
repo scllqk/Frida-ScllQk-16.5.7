@@ -168,31 +168,48 @@ jobs:
           python3 scripts/37-gen-sepolicy.py --identity build-identity.json --out dist
           unzip -l dist/frida_sepolicy-*.zip
 
-      - name: Build enhanced gadget (2nd pass, gadget-only mods)
-        # 第二次构建：给 gadget 额外套 B1-B3（信号表）与 D1（不 hook exit/abort）
-        # 以及 46 的 GType/log-domain 等长改名。server/agent 保持第一次构建的
-        # 产物不变 —— 这两项是行为层改动，没在 server 上验证过，不能混进去。
-        env:
-          DROP_HOOKS: ${{ inputs.drop_hooks || 'jdwp' }}
-        run: |
-          bash scripts/47-build-gadget-extra.sh \
-            "${{ inputs.target_host || 'android-arm64' }}" build-identity.json
-
-      - name: Collect artifacts
+      - name: 'Collect artifacts (pass 1: server/agent/identity)'
+        # ⚠️ 必须在第二次构建之前执行：47 会重铺源码并重编，
+        # out/ 下的 server/agent 会被换成"没跑 39/41 名字层"的新副本。
+        # 曾经因为在 47 之后再 cp out/scllqk-server，把 P2/P3 白做了一遍
+        # （Release 里 server 的 GUM_ 又回到 946 处）。
         run: |
           mkdir -p dist
           cp out/scllqk-server dist/
           # agent.so 不再随 Release 发布：它没有独立入口（没有 listen/协议层），
           # 只能被 server 通过 --asset-root/agent-path 加载，普通部署用不到。
           # 仍留在 workflow artifact 里（见下方 Upload artifacts），供 A/B 与审计。
-          # gadget 由第二次构建（47）产出，已在 dist/；缺省再回退到第一次的产物
-          [ -f dist/scllqk-gadget.so ] || cp out/scllqk-gadget.so dist/
           cp build-identity.json dist/
-          # 注意: 不预制 syshelperd 双名副本 —— 部署时设备端改名即可
-          # (adb push out/scllqk-server /data/local/tmp/syshelperd)
+          # 断言：第一次构建的 server 必须还是带名字层的版本
+          if grep -aq "GUM_" dist/scllqk-server; then
+            echo "✗ server 里 GUM_ 未清零（P2 没生效）"; exit 1
+          fi
+          if [ "$(grep -ao "FRIDA_V8_EXTRA_FLAGS" dist/scllqk-server | wc -l)" != \
+               "$(grep -ao "FRIDA_" dist/scllqk-server | wc -l)" ]; then
+            echo "✗ server 里 FRIDA_ 残留数不等于 V8 环境变量数（P2 没生效）"; exit 1
+          fi
+          if grep -aq "subprojects/frida-" dist/scllqk-server; then
+            echo "✗ server 里仍是 subprojects/frida-（P3 没生效）"; exit 1
+          fi
           file dist/*
           ls -la dist/
-          # 只对文件做 md5（dist/ 里现在还有 frida_sepolicy/ 目录）
+
+      - name: Build enhanced gadget (2nd pass, gadget-only mods)
+        # 第二次构建：给 gadget 额外套 B1-B3（信号表）与 D1（不 hook exit/abort）
+        # 以及 46 的 GType/log-domain 等长改名。server/agent 已在上一阶段收进
+        # dist/，这里重编出来的 server/agent 一律丢弃。
+        env:
+          DROP_HOOKS: ${{ inputs.drop_hooks || 'jdwp' }}
+        run: |
+          bash scripts/47-build-gadget-extra.sh \
+            "${{ inputs.target_host || 'android-arm64' }}" build-identity.json
+
+      - name: Checksums
+        run: |
+          # gadget 由 47 写进 dist/，所以校验和必须放在第二次构建之后算
+          [ -f dist/scllqk-gadget.so ] || cp out/scllqk-gadget.so dist/
+          file dist/*
+          ls -la dist/
           find dist -maxdepth 1 -type f -exec md5sum {} + | tee dist/md5sums.txt
 
       - name: Upload artifacts

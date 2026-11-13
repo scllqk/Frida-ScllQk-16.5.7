@@ -184,3 +184,22 @@ su -c 'chcon u:object_r:system_file:s0 /data/adb/modules/zygisk_gadget/libscllqk
 - 模块里保留强化版 `libscllqk.so`（sha256 `efd119a3…`）
 - `config.json` 已还原成测试前的内容（只留 coolapk，`inject:false`）
 - 原 `libscllqk.so` 与 config 备份在 `~/Downloads/zygisk-gadget-backup-20261113-1100/`
+
+## 顺序 bug：第二次构建会覆盖第一次的 server（已修）
+
+第一次两趟构建（run 43349581430）出的 Release 里，server 的 `GUM_` 又回到 **946 处**、
+`FRIDA_` 回到 **155 处**，`KZVEQ_`/`subprojects/kzveq-` 全为 0——P2/P3 名字层丢了。
+
+原因：`47` 会 `rm -rf src/frida-mod` 重铺源码并重编，`out/` 下的 server/agent 被换成
+"只跑了 30 补刀链、没跑 39/41"的新副本；而 Collect 步骤在 47 **之后**，`cp out/scllqk-server`
+把这份新副本收进了 dist。构建期的 P2/P3 断言是在 47 之前对旧副本跑的，所以没拦住。
+
+修复：
+
+1. Collect 拆出来放到 **47 之前**，先收 server/agent/identity 进 `dist/`；
+2. 在 Collect 里补 server 侧断言（`GUM_` 必须 0、`FRIDA_` 只允许等于 V8 环境变量数、
+   `subprojects/frida-` 必须 0），这样顺序再被改坏会立刻红；
+3. `md5sums.txt` 挪到独立的 Checksums 步骤，在 47 之后算（此时 dist 里才有 gadget）。
+
+教训：**凡是"多趟构建 + 共用 out/ 目录"的流水线，收集步骤必须紧跟在对应那趟之后**，
+否则后面那趟会静默覆盖前面的产物。
