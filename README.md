@@ -1,13 +1,12 @@
 # Frida-ScllQk-16.5.7
 
 frida 16.5.7 反检测魔改编译工具链（ScllQk 定制版）。所有构建都在 GitHub Actions 上完成，
-每次出包同时生成三件套 + 一个 KSU 补丁模块：
+Release 发布 server / gadget 两件套 + 一个 KSU 补丁模块（agent 只留在 workflow artifact 里）：
 
 | 产物 | 说明 |
 |---|---|
 | `scllqk-server` | 服务端，唯一需要部署的文件（helper/agent 编译期内嵌，运行时走 memfd） |
-| `scllqk-agent.so` | 独立 agent（可选部署） |
-| `scllqk-gadget.so` | gadget 形态（Zygisk 模块 / 单独注入用） |
+| `scllqk-gadget.so` | gadget 形态（喂给 ZygiskGadget，只支持 attach） |
 | `frida_sepolicy-<词根>.zip` | KSU 模块：给 `su`/`ksu` 域补 `allow`，解决 Zygisk 装了之后 policy 读不到 |
 | `build-identity.json` | 本次构建的身份词根表（label / java / gadget / memfd…） |
 | `md5sums.txt` | 产物校验和 |

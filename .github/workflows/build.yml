@@ -172,7 +172,9 @@ jobs:
         run: |
           mkdir -p dist
           cp out/scllqk-server dist/
-          cp out/scllqk-agent.so dist/
+          # agent.so 不再随 Release 发布：它没有独立入口（没有 listen/协议层），
+          # 只能被 server 通过 --asset-root/agent-path 加载，普通部署用不到。
+          # 仍留在 workflow artifact 里（见下方 Upload artifacts），供 A/B 与审计。
           cp out/scllqk-gadget.so dist/
           cp build-identity.json dist/
           # 注意: 不预制 syshelperd 双名副本 —— 部署时设备端改名即可
@@ -191,6 +193,7 @@ jobs:
           name: scllqk-frida-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
           path: |
             dist/
+            out/scllqk-agent.so
           retention-days: 1
 
       - name: Release
@@ -207,6 +210,12 @@ jobs:
 
             - `scllqk-server`：部署只需一个文件（helper 内嵌），设备端改名
               `syshelperd` 防 /proc/pid/comm 特征
+            - `scllqk-gadget.so`：给 ZygiskGadget 用的 payload（放到模块目录，
+              与 `<libname>.config.so` 配对，配置由模块仓生成），与 server 同源，
+              只支持 attach
+            - **不再发布 `scllqk-agent.so`**：它没有独立入口，只能被 server 通过
+              `--asset-root` / `agent-path` 加载；需要做 A/B 时从本次 workflow
+              artifact 里取（保留 1 天）
             - 部署：`adb push scllqk-server /data/local/tmp/syshelperd && chmod 755 && nohup ... -l 0.0.0.0:33333 &`
             - 客户端版本必须匹配 16.5.7
             - 验收：`scripts/40-verify-real-device.py`
@@ -220,7 +229,6 @@ jobs:
               4 条纯域级 `allow`（su/ksu），与词根、server 版本无关。
           files: |
             dist/scllqk-server
-            dist/scllqk-agent.so
             dist/scllqk-gadget.so
             dist/build-identity.json
             dist/frida_sepolicy-*.zip
