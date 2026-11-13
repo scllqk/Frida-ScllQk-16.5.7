@@ -79,3 +79,41 @@ server 侧这两项没有 A/B 结论，所以不能混。
    去掉后如果进程被 `exit()` 结束，gadget 可能来不及拆除监听端口。参考仓未 A/B。
 3. `subprojects` 等长改名会改到所有含该词的字符串；参考仓在 gadget 上验证可 attach，
    但我们的产物字符串分布不同（P1–P3 已改过一批），因此仍以真机 attach 为准。
+
+## 首个强化版产物（构建 43349581430）
+
+```
+tag   scllqk-16.5.7-android-arm64-43349581430
+file  scllqk-gadget.so   25,666,576 B
+md5   5536e553cd77975ed9bf9e01e08abe69
+map   gadget-gtypes.json（11 条词根）
+```
+
+静态核对：
+
+```
+subprojects=0  bindings/gumjs/gumv8 旧串=0  gdbus=0  GDBusProxy=0  GDBusProxyFlags=0
+GLib-GObject=0  base-agent-session.vala=0  frida_gadget=0  gadget.vala=0  lib/gadget=0
+GUM_=0  frida-gadget=0  Frida._java=0
+FRIDA_=1   FRIDA_V8_EXTRA_FLAGS=1（只允许这一处）
+```
+
+与 P3 的 gadget 对比（同一份 16.5.7 源码，仅多 45/46）：
+
+```
+.text            13,982,828 → 13,982,820   (-8 B)
+.rodata           5,075,892 →  5,075,876   (-16 B)
+.eh_frame         3,161,204 →  3,161,116   (-88 B)
+整体              7,731,295 字节不同
+```
+
+`.text/.eh_frame` 变小与「删掉两处 `gum_interceptor_replace`、三处 `exit/_exit/abort` attach」
+一致；`.rodata` 变化来自 46 的等长改名与字符串复用。总文件大小不变是页对齐的结果。
+
+### 尚未验证（必须真机）
+
+| 路径 | 为什么 | 怎么测 |
+|---|---|---|
+| Java 未捕获异常 | B1–B3 动了 `handled_signals`，ART 的 SIGSEGV 兜底与 gum exceptor 是同一套 | `Java.perform` 里抛 `java.lang.RuntimeException`，看进程是否存活、栈是否完整 |
+| 正常退出 | D1 不再 hook `exit/_exit/abort` | 杀进程后看端口是否释放、gadget 线程是否残留 |
+| 长驻 | 信号表变化可能影响周期性异常 | attach 后挂 5–10 分钟，观察无 SIGSEGV / 无 toast |
