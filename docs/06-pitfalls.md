@@ -158,3 +158,13 @@ cnt() { { grep -a -o -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
 ```
 
 任何「期望为 0」的 grep 断言都要这样包一层。同一条规则适用于 30/39/41 之后的任何校验步骤。
+
+## 临时脚本别放 /tmp：跑后台任务时会被清掉
+
+现象：后台起 `python3 /tmp/hold_attach.py`，返回
+`can't open file '/tmp/hold_attach.py': [Errno 2] No such file or directory`，
+而脚本几分钟前才写过。
+
+原因：Hermes 的 scratch/TMPDIR 清理策略会回收空闲条目；`/tmp` 在部分环境里同样
+受管。做法：验证脚本一律放 `~/.hermes/cache/scratch/`（`TMPDIR` 指向那里），
+或落进项目 `scripts/`，不要赌 `/tmp` 的生命周期。
