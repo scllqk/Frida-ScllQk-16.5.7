@@ -14,10 +14,20 @@ Release 发布 server / gadget 两件套 + 一个 KSU 补丁模块（agent 只�
 流水线：
 
 ```
-00-fetch-source → 10-source-mod → 16-selinux-fallback → 15-rename-meson-refs
-              → 38-relabel-internal → 20-build → 30-postbuild(31/32/33/34/34b/35/36/39/41)
-              → 37-gen-sepolicy → Release
+第一次构建（server / agent / gadget 基础版）：
+00-fetch-source → 10-source-mod → 38-relabel-internal → 16-selinux-fallback
+              → 15-rename-meson-refs → 20-build → 30-postbuild(31/32/33/34/34b/35/36/39/41)
+
+第二次构建（只出 gadget 强化版，47-build-gadget-extra.sh）：
+重铺源码 → 10 → 38 → 45(B1-B3/D1) → 16 → 15 → 20-build → 34/34b
+              → 30-postbuild → 39 → 41 → 46(gtypes) → dist/scllqk-gadget.so
+
+37-gen-sepolicy → Release（server + gadget + zip）
 ```
+
+`45`/`46` 只作用在 gadget：前者改 gum/core 的共享代码（信号表、exit-monitor），
+后者做 GType/log domain/路径的等长改名。这两项没在 server 上验证过，所以不混进
+第一次构建。`dist/gadget-gtypes.json` 记录本次 gadget 的等长词根映射，便于复现与审计。
 
 ## 快速开始
 

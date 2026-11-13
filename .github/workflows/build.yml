@@ -168,6 +168,16 @@ jobs:
           python3 scripts/37-gen-sepolicy.py --identity build-identity.json --out dist
           unzip -l dist/frida_sepolicy-*.zip
 
+      - name: Build enhanced gadget (2nd pass, gadget-only mods)
+        # 第二次构建：给 gadget 额外套 B1-B3（信号表）与 D1（不 hook exit/abort）
+        # 以及 46 的 GType/log-domain 等长改名。server/agent 保持第一次构建的
+        # 产物不变 —— 这两项是行为层改动，没在 server 上验证过，不能混进去。
+        env:
+          DROP_HOOKS: ${{ inputs.drop_hooks || 'jdwp' }}
+        run: |
+          bash scripts/47-build-gadget-extra.sh \
+            "${{ inputs.target_host || 'android-arm64' }}" build-identity.json
+
       - name: Collect artifacts
         run: |
           mkdir -p dist
@@ -175,7 +185,8 @@ jobs:
           # agent.so 不再随 Release 发布：它没有独立入口（没有 listen/协议层），
           # 只能被 server 通过 --asset-root/agent-path 加载，普通部署用不到。
           # 仍留在 workflow artifact 里（见下方 Upload artifacts），供 A/B 与审计。
-          cp out/scllqk-gadget.so dist/
+          # gadget 由第二次构建（47）产出，已在 dist/；缺省再回退到第一次的产物
+          [ -f dist/scllqk-gadget.so ] || cp out/scllqk-gadget.so dist/
           cp build-identity.json dist/
           # 注意: 不预制 syshelperd 双名副本 —— 部署时设备端改名即可
           # (adb push out/scllqk-server /data/local/tmp/syshelperd)
@@ -230,6 +241,7 @@ jobs:
           files: |
             dist/scllqk-server
             dist/scllqk-gadget.so
+            dist/gadget-gtypes.json
             dist/build-identity.json
             dist/frida_sepolicy-*.zip
             dist/md5sums.txt
