@@ -117,3 +117,70 @@ FRIDA_=1   FRIDA_V8_EXTRA_FLAGS=1（只允许这一处）
 | Java 未捕获异常 | B1–B3 动了 `handled_signals`，ART 的 SIGSEGV 兜底与 gum exceptor 是同一套 | `Java.perform` 里抛 `java.lang.RuntimeException`，看进程是否存活、栈是否完整 |
 | 正常退出 | D1 不再 hook `exit/_exit/abort` | 杀进程后看端口是否释放、gadget 线程是否残留 |
 | 长驻 | 信号表变化可能影响周期性异常 | attach 后挂 5–10 分钟，观察无 SIGSEGV / 无 toast |
+
+## 真机验证（2026-11-13，8T / Android 14 / KernelSU）
+
+装置：`/data/adb/modules/zygisk_gadget/libscllqk.so` 换成强化版（sha256 `efd119a3…`），
+config 指向 `libscllqk.config.so`（listen 0.0.0.0:14725），对 `com.oneplus.calculator`
+开 `inject: true` 后冷启。
+
+### 装载
+
+```
+ZygiskGadget: armed for [com.oneplus.calculator]
+ZygiskGadget: Copying gadget → Successfully copied gadget
+ZygiskGadget: Frida-gadget loaded → Deleted gadget file / config file
+ss: LISTEN 0.0.0.0:14725  users:(("plus.calculator",pid=18774,fd=80))
+```
+
+### 功能
+
+| 项 | 结果 |
+|---|---|
+| attach | PID 18774，`Java.enumerateLoadedClassesSync()` = **28,317** |
+| RPC | `pong:arm64` |
+| Java replacement | `StringBuilder.append(java.lang.String)` 命中 **1** 次，返回原值 |
+| 长驻 | 185 s，6 次 30 s 采样，0 失败，进程存活、端口稳定 |
+
+### B1–B3：未捕获异常路径
+
+Java 后台线程抛 `RuntimeException`：
+
+```
+E AndroidRuntime: FATAL EXCEPTION: scllqk-exn
+E AndroidRuntime: Process: com.oneplus.calculator, PID: 18774
+E AndroidRuntime: java.lang.RuntimeException: scllqk-test-exn
+E AndroidRuntime:  at com.scllqk.dead.Thrower.run(Native Method)
+E AndroidRuntime:  at java.lang.Thread.run(Thread.java:1012)
+```
+
+栈完整、有方法名，进程正常死亡，14725 端口释放。**信号表改动没有破坏 ART 的
+未捕获异常渲染路径。**
+
+### D1：退出路径
+
+`System.exit(0)` 后进程消失、`ss` 里 14725 不再监听，没有残留监听者。
+
+### 线程名
+
+注入进程 `/proc/<pid>/task/*/comm` 里没有 `frida-gadget` / `gum-js-loop` /
+`gmain` / `gdbus`，只有身份词根派生名（`wrkr-sezcqz`、`vhwyy`、`sbqbcyv` 等）。
+
+### 部署坑：adb push 后的 SELinux 标签
+
+`adb push` 到 `/data/local/tmp` 再 `cp` 进模块目录，文件会带 **`u:object_r:adb_data_file:s0`**，
+zygote 读不到，表现是 `ZygiskGadget: gadget [libscllqk.so] not found, skip`（文件明明在）。
+
+必须显式改标签：
+
+```bash
+su -c 'chcon u:object_r:system_file:s0 /data/adb/modules/zygisk_gadget/libscllqk.so'
+```
+
+`restorecon` 对 `/data/adb` 无效，别指望它。改完重新冷启才生效。
+
+### 现场状态
+
+- 模块里保留强化版 `libscllqk.so`（sha256 `efd119a3…`）
+- `config.json` 已还原成测试前的内容（只留 coolapk，`inject:false`）
+- 原 `libscllqk.so` 与 config 备份在 `~/Downloads/zygisk-gadget-backup-20261113-1100/`
