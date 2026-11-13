@@ -188,6 +188,31 @@ jobs:
             --identity build-identity.json --map dist/gtypes-server.json --batch p4 --check
           ls -l out/scllqk-server out/scllqk-agent.so
 
+      - name: 'Patch gtypes (P5: source paths / V8 backend paths)'
+        # 最后两条路径面：subprojects（98/30）、bindings/gumjs/gumv8（32/16）。
+        # 单独一批是因为历史上整体替换 subprojects 曾让 server 的 spawn 直接
+        # connection closed —— 这版必须用 accept3 的 spawn 用例判定。
+        run: |
+          python3 scripts/48-patch-gtypes-server.py \
+            out/scllqk-server out/scllqk-agent.so \
+            --identity build-identity.json \
+            --map dist/gtypes-p5.json --batch p5
+          cnt() { { grep -a -o -F -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
+          for f in out/scllqk-server out/scllqk-agent.so; do
+            for pat in subprojects bindings/gumjs/gumv8; do
+              n=$(cnt "$pat" "$f")
+              if [ "$n" != "0" ]; then echo "✗ $f 残留 $pat x$n"; exit 1; fi
+            done
+            for new in $(python3 -c 'import json,sys;print(" ".join(json.load(open(sys.argv[1])).values()))' dist/gtypes-p5.json); do
+              n=$(cnt "$new" "$f")
+              if [ "$n" = "0" ]; then echo "✗ $f 缺少新词 $new"; exit 1; fi
+            done
+          done
+          python3 scripts/48-patch-gtypes-server.py \
+            out/scllqk-server out/scllqk-agent.so \
+            --identity build-identity.json --map dist/gtypes-p5.json --batch p5 --check
+          ls -l out/scllqk-server out/scllqk-agent.so
+
       - name: Generate KSU sepolicy module
         # 独立 KSU/APatch 模块：把 <label>_file / <label>_memfd 类型和 execmem
         # 规则在开机时打进内核策略，这样 frida 不必再读 /sys/fs/selinux/policy
@@ -217,8 +242,11 @@ jobs:
                "$(grep -ao "FRIDA_" dist/scllqk-server | wc -l)" ]; then
             echo "✗ server 里 FRIDA_ 残留数不等于 V8 环境变量数（P2 没生效）"; exit 1
           fi
-          if grep -aq "subprojects/frida-" dist/scllqk-server; then
-            echo "✗ server 里仍是 subprojects/frida-（P3 没生效）"; exit 1
+          if grep -aq "subprojects" dist/scllqk-server; then
+            echo "✗ server 里仍有 subprojects（P3/P5 没生效）"; exit 1
+          fi
+          if grep -aq "bindings/gumjs/gumv8" dist/scllqk-server; then
+            echo "✗ server 里仍有 bindings/gumjs/gumv8（P5 没生效）"; exit 1
           fi
           file dist/*
           ls -la dist/
@@ -279,6 +307,8 @@ jobs:
             - `build-identity.json`：本版身份词根与 seed（留档，便于复现/审计）
             - `gtypes-server.json`：server/agent 的 P4 改名映射（`gdbus`、`GDBusProxy`、
               `GLib-GObject`、`org_gtk_gdbus_general`、`base-agent-session.vala` 等）
+            - `gtypes-p5.json`：server/agent 的 P5 改名映射（`subprojects`、
+              `bindings/gumjs/gumv8`）
             - `frida_sepolicy-<label>.zip`：**KSU/APatch 独立模块**，开机把
               `<label>_file` / `<label>_memfd` 类型和 `execmem` 规则打进内核策略。
               装了 Zygisk 实现（OnyxZygisk / ZygiskNext）后
@@ -290,6 +320,7 @@ jobs:
             dist/scllqk-server
             dist/scllqk-gadget.so
             dist/gtypes-server.json
+            dist/gtypes-p5.json
             dist/gadget-gtypes.json
             dist/build-identity.json
             dist/frida_sepolicy-*.zip
