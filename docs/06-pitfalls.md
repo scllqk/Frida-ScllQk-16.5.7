@@ -140,3 +140,21 @@ runtime.bundle.p/out-qjs/*.js  out-v8/*.js  + gum*-runtime.h + runtime.bundle
 | entrypoint dlsym | linux-host-session.vala:429 + agent-container.vala:31 |
 | 导出控制 4 文件 | lib/agent/frida-agent.{symbols,version,def,x86.symbols} + meson.build:29 |
 | server 导出控制 | server/frida-server.{symbols,version,xcent,plist} |
+
+## CI 断言：`grep` 无命中会打断 `set -euo pipefail`
+
+`scripts/47-build-gadget-extra.sh` 第一版在断言阶段写：
+
+```bash
+n=$(grep -a -o -- "$pat" dist/scllqk-gadget.so | wc -l)
+```
+
+`pipefail` 下 `grep` 无命中返回 1，整条管道失败、脚本**在打印 ✗ 之前**就退出，
+日志只剩 `[9/9] 断言` + `Process completed with exit code 1`，看不出是哪个串。
+正确写法：
+
+```bash
+cnt() { { grep -a -o -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
+```
+
+任何「期望为 0」的 grep 断言都要这样包一层。同一条规则适用于 30/39/41 之后的任何校验步骤。
