@@ -159,6 +159,35 @@ jobs:
             fi
           done
 
+      - name: 'Patch gtypes (P4: GLib names / log domains / paths)'
+        # server/agent 侧剩下的同类串：GLib 源文件名、GType 名、log domain、
+        # __FILE__ 断言路径。规则与 gadget 的 46 一致：等长 + 逐字符保形，
+        # 词根由 identity seed 派生，映射落 dist/gtypes-server.json 随 Release 发布。
+        # P5（subprojects / bindings/gumjs/gumv8）留到下一批，单独验 spawn。
+        run: |
+          mkdir -p dist
+          python3 scripts/48-patch-gtypes-server.py \
+            out/scllqk-server out/scllqk-agent.so \
+            --identity build-identity.json \
+            --map dist/gtypes-server.json --batch p4
+          cnt() { { grep -a -o -F -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
+          for f in out/scllqk-server out/scllqk-agent.so; do
+            for pat in gdbus GDBusProxy GDBusProxyFlags GLib-GObject \
+                       org_gtk_gdbus_general base-agent-session.vala; do
+              n=$(cnt "$pat" "$f")
+              if [ "$n" != "0" ]; then echo "✗ $f 残留 $pat x$n"; exit 1; fi
+            done
+            # 新词必须在产物里真实存在（防"替换了个空"）
+            for new in $(python3 -c 'import json,sys;print(" ".join(json.load(open(sys.argv[1])).values()))' dist/gtypes-server.json); do
+              n=$(cnt "$new" "$f")
+              if [ "$n" = "0" ]; then echo "✗ $f 缺少新词 $new"; exit 1; fi
+            done
+          done
+          python3 scripts/48-patch-gtypes-server.py \
+            out/scllqk-server out/scllqk-agent.so \
+            --identity build-identity.json --map dist/gtypes-server.json --batch p4 --check
+          ls -l out/scllqk-server out/scllqk-agent.so
+
       - name: Generate KSU sepolicy module
         # 独立 KSU/APatch 模块：把 <label>_file / <label>_memfd 类型和 execmem
         # 规则在开机时打进内核策略，这样 frida 不必再读 /sys/fs/selinux/policy
@@ -248,6 +277,8 @@ jobs:
             - 客户端版本必须匹配 16.5.7
             - 验收：`scripts/40-verify-real-device.py`
             - `build-identity.json`：本版身份词根与 seed（留档，便于复现/审计）
+            - `gtypes-server.json`：server/agent 的 P4 改名映射（`gdbus`、`GDBusProxy`、
+              `GLib-GObject`、`org_gtk_gdbus_general`、`base-agent-session.vala` 等）
             - `frida_sepolicy-<label>.zip`：**KSU/APatch 独立模块**，开机把
               `<label>_file` / `<label>_memfd` 类型和 `execmem` 规则打进内核策略。
               装了 Zygisk 实现（OnyxZygisk / ZygiskNext）后
@@ -258,6 +289,7 @@ jobs:
           files: |
             dist/scllqk-server
             dist/scllqk-gadget.so
+            dist/gtypes-server.json
             dist/gadget-gtypes.json
             dist/build-identity.json
             dist/frida_sepolicy-*.zip

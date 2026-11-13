@@ -83,7 +83,8 @@ def main() -> int:
     data = args.so.read_bytes()
     original_size = len(data)
 
-    if args.check and args.map.exists():
+    # 映射表存在即复用（同 48）：重新派生会躲开已写入的旧词，导致不幂等
+    if args.map.exists():
         mapping = json.loads(args.map.read_text())
         plan = list(mapping.items())
     else:
