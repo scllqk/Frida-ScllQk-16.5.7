@@ -39,13 +39,20 @@ def enclosing_js_literal(data, pos):
 
 
 def cmodule_source_spans(data):
-    """返回 CModule C 源码的字节区间列表（已合并重叠）。"""
+    """返回需要保护、不能被 32 改名的 C 源码/头文件字节区间。"""
     import re
     spans = []
+    # 1) CModule 源码：JS 字符串/template literal 中包含 #include <...> 的整段。
     for m in re.finditer(rb"#[ \t]*include[ \t]*<[^>\x00\n]+>", data):
         r = enclosing_js_literal(data, m.start())
         if r is not None:
             spans.append(r)
+    # 2) CModule 内置头文件数据：NUL 分隔的 C header 文本（typedef/#define +
+    #    Gum/GUM_）。它们不在 #include 字面量里，但同样不能被 GType 改名。
+    for m in re.finditer(rb"(?<=\x00)[^\x00]{32,}(?=\x00)", data):
+        s = m.group()
+        if (b"typedef struct" in s or b"#define" in s) and (b"Gum" in s or b"GUM_" in s):
+            spans.append((m.start(), m.end()))
     spans.sort()
     merged = []
     for a, b in spans:
