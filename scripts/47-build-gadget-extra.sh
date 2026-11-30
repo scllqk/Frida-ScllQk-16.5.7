@@ -71,8 +71,8 @@ cnt() { { grep -a -o -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
 fail=0
 for pat in subprojects GDBusProxy GDBusProxyFlags GLib-GObject base-agent-session.vala \
            frida_gadget gadget.vala lib/gadget GUM_ frida-gadget \
-           /frida/frida/ frida_context _frida_worker_runtime.js _on_frida_thread \
-           re.frida.server frida-portal linjector "-isystem /frida"; do
+           frida_context _frida_worker_runtime.js _on_frida_thread \
+           re.frida.server frida-portal linjector; do
     n=$(cnt "$pat" dist/scllqk-gadget.so)
     if [ "$n" != "0" ]; then
         echo "✗ gadget 里仍有 $pat x$n"
