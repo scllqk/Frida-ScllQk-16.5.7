@@ -159,6 +159,25 @@ cnt() { { grep -a -o -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
 
 任何「期望为 0」的 grep 断言都要这样包一层。同一条规则适用于 30/39/41 之后的任何校验步骤。
 
+## CModule 头文件加载器前缀 / 嵌入 C 源码不能乱改
+
+`gumcmodule.c` 的 `gum_tcc_cmodule_load_header()` 用 NUL 包围的 `"/frida/"`
+作为 include 路径前缀：
+
+```c
+if (g_str_has_prefix (name, "/frida/"))
+  name += 7;
+```
+
+`49-patch-misc-strings.py` 曾把 `\x00/frida/\x00` 当“构建路径”等长替换，
+结果所有 `new CModule("#include <gum/gumdefs.h>")` 都报
+`include file not found`，Java bridge 初始化失败，spawn/attach 直接不可用。
+**这个串禁止替换**；`49` 已删除该 pattern，CI 会断言它仍存在。
+
+`32-patch-v2.py` 的 `Gum[A-Z]*` GType 随机化还会命中 CModule 源码里的
+C 类型名（`GumTlsKey` / `GumInvocationContext`）。必须在替换前保护
+`#include <...>` 所在的 JS 字符串/template literal，否则 CModule 编译同样失败。
+
 ## 临时脚本别放 /tmp：跑后台任务时会被清掉
 
 现象：后台起 `python3 /tmp/hold_attach.py`，返回

@@ -45,6 +45,14 @@ def log(msg):
 def main():
     dev = frida.get_device_manager().add_remote_device(HOST)
     log(f"connected {HOST}")
+    try:
+        ps = dev.enumerate_processes()
+        log(f"enumerate_processes OK ({len(ps)} processes)")
+        if not ps:
+            raise RuntimeError("empty process list")
+    except Exception as e:
+        log(f"FATAL enumerate_processes: {type(e).__name__}: {e}")
+        sys.exit(1)
 
     pid = dev.spawn([TARGET])
     log(f"spawned {TARGET} pid={pid}")
@@ -63,6 +71,10 @@ if (openPtr) {
   });
 }
 try {
+  new CModule("#include <gum/gumdefs.h>\nint cmodule_probe = 1;");
+  send({ t: "cmodule-ok" });
+} catch (e) { send({ t: "cmodule-err", e: String(e) }); }
+try {
   Java.use("java.lang.System").currentTimeMillis.implementation = function () { return 1700000000000; };
   send({ t: "java-ready" });
 } catch (e) { send({ t: "java-err", e: String(e) }); }
@@ -77,9 +89,15 @@ try {
 
     time.sleep(6)
     opens = [m for m in msgs if m.get("type") == "send" and m["payload"].get("t") == "open"]
+    cmodule_ok = any(m.get("type") == "send" and m["payload"].get("t") == "cmodule-ok" for m in msgs)
+    cmodule_err = [m for m in msgs if m.get("type") == "send" and m["payload"].get("t") == "cmodule-err"]
     java_ok = any(m.get("type") == "send" and m["payload"].get("t") == "java-ready" for m in msgs)
     java_err = [m for m in msgs if m.get("type") == "send" and m["payload"].get("t") == "java-err"]
     log(f"open() 拦截 {len(opens)} 次" + (f"，示例 {opens[0]['payload']['p']}" if opens else ""))
+    log(f"CModule 头文件编译: {'READY' if cmodule_ok else 'ERR ' + str(cmodule_err[0]['payload']['e'] if cmodule_err else 'no-msg')}")
+    if not cmodule_ok:
+        session.detach()
+        sys.exit(1)
     log(f"Java hook: {'READY' if java_ok else 'ERR ' + str(java_err[0]['payload']['e'] if java_err else 'no-msg')}")
     log(f"RPC ping: {script.exports_sync.ping()}")
 
