@@ -299,6 +299,13 @@ def main() -> int:
     if unknown:
         raise SystemExit(f"未知项: {unknown}")
 
+    # jdwpsym 只删 ART 符号表与 API<30 deopt 分支；startJdwp() 里的
+    # SetJdwpAllowed/ConfigureJdwp/StartJdwp 三处调用由 jdwp 项删除。
+    # 单独选 jdwpsym 会留下这三处 art::Dbg::（node --check 能过，但运行时是半截状态），
+    # 因此这里自动带上 jdwp，保证删除后 JS 自洽。
+    if "jdwpsym" in items and "jdwp" not in items:
+        items = ["jdwp"] + items
+
     targets = [Path(d) for d in args.dir]
     if args.tree:
         build = Path(args.tree).resolve() / "build"

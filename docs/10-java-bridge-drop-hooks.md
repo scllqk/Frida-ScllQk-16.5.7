@@ -22,7 +22,7 @@
 | E2 | `oat` | `maybeInstrumentGetOatQuickMethodHeaderInlineCopies()` 整段（161 行）+ 调用点 | 不再扫描/热修 ART 内联副本 | 低：`Interceptor.replace(getOatQuickMethodHeaderImpl)` 回退路径保留 |
 | E5 | `pretty` | `Interceptor.attach(prettyMethod.impl, …)` | 去掉 ART `QuickDeliverException` 空帧 bug 的兜底 | 中（罕见竞态）：原生线程调抛异常的 JNI 函数时理论可崩 |
 | E3 | `gc` | `mayUseCollector` / `kCollectorTypeCMC` / 整个 if-else：`RunFlipFunction`、`CopyingPhase`、`MarkingPhase` 三处 hook | 并发 GC 搬迁对象期间，replacement 的可见性不再被主动维护 | 中：实测 6 轮强制 GC 无回归 |
-| E1b | `jdwpsym` | ART 符号表里的 `art::Dbg::*` / `InternalDebuggerControlCallback::StartDebugger` 条目（functions 表 + variables 表 + optionals 数组），以及 `requestDeoptimization` 里 API<30 的 JDWP 分支 | deopt 统一走 Instrumentation（`DeoptimizeEverything` 自 Android 6 起存在，偏移表覆盖 API 21–30） | 中：API 34 实测 `Java.deoptimizeEverything()`/`deoptimizeMethod()` 均 ok |
+| E1b | `jdwpsym` | ART 符号表里的 `art::Dbg::*` / `InternalDebuggerControlCallback::StartDebugger` 条目（functions 表 + variables 表 + optionals 数组），以及 `requestDeoptimization` 里 API<30 的 JDWP 分支 | deopt 统一走 Instrumentation（`DeoptimizeEverything` 自 Android 6 起存在，偏移表覆盖 API 21–30）；单跑时自动带上 `jdwp`，否则 `startJdwp()` 会留 3 处 `art::Dbg::` | 中：API 34 实测 `Java.deoptimizeEverything()`/`deoptimizeMethod()` 均 ok |
 
 ### E1b 顺带修的半截分支
 

@@ -71,7 +71,7 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 | `oat` (E2) | `GetOatQuickMethodHeaderInlineCopies` 整段扫描（161 行） | 不再扫描 OAT 内联副本 |
 | `pretty` (E5) | `prettyMethod` 的 `Interceptor.attach` | 只留符号解析；代价是 `QuickDeliverException()` 空帧兜底消失 |
 | `gc` (E3) | GC 三处 hook（`RunFlipFunction` / `CopyingPhase` / `MarkingPhase` 整块 if/else） | 不再挂 GC 阶段回调 |
-| `jdwpsym` (E1b) | `gRegistry`/`gDebuggerActive` 符号表条目 + 重写 `requestDeoptimization` | `art::Dbg::` 字符串与 deopt 分支统一走 Instrumentation |
+| `jdwpsym` (E1b) | `gRegistry`/`gDebuggerActive` 符号表条目 + 重写 `requestDeoptimization` | `art::Dbg::` 字符串与 deopt 分支统一走 Instrumentation；单跑时自动带上 `jdwp`，否则 `startJdwp()` 会留 3 处 `art::Dbg::` |
 
 判据是**字符串归零断言**，不是删了多少行（E5 只删 1 行、E3 删 24 行）。
 
