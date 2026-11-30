@@ -65,74 +65,7 @@ EQUAL_REPS = [
 ]
 
 
-def _is_escaped(data, pos):
-    n = 0
-    j = pos - 1
-    while j >= 0 and data[j] == 0x5C:  # backslash
-        n += 1
-        j -= 1
-    return (n % 2) == 1
-
-
-def _enclosing_js_literal(data, pos):
-    """Find the JS string/template literal that contains `pos`.
-
-    CModule sources live inside `new CModule("...")` or backtick template
-    literals.  We only need a conservative span: nearest preceding quote
-    (unescaped) that has a matching closing quote after `pos`.
-    """
-    best = None
-    for q in (0x22, 0x27, 0x60):  # " ' `
-        i = data.rfind(bytes([q]), 0, pos)
-        while i >= 0 and _is_escaped(data, i):
-            i = data.rfind(bytes([q]), 0, i)
-        if i >= 0 and (best is None or i > best[0]):
-            best = (i, q)
-    if best is None:
-        return None
-    start, q = best
-    j = start + 1
-    while j < len(data):
-        if data[j] == q and not _is_escaped(data, j):
-            return (start, j + 1)
-        j += 1
-    return None
-
-
-def cmodule_source_spans(data):
-    """Byte ranges of embedded CModule C source (contains <gum/...> includes).
-
-    `32` must NOT rename C identifiers inside these strings:
-    e.g. GumTlsKey / GumInvocationContext are C types, not GType names.
-    """
-    spans = []
-    for m in re.finditer(rb"#[ \t]*include[ \t]*<[^>\x00\n]+>", data):
-        r = _enclosing_js_literal(data, m.start())
-        if r is not None:
-            spans.append(r)
-    spans.sort()
-    merged = []
-    for a, b in spans:
-        if merged and a <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
-        else:
-            merged.append((a, b))
-    return merged
-
-
-def replace_outside(data, old, new, spans):
-    out = bytearray(data)
-    start = 0
-    while True:
-        i = data.find(old, start)
-        if i < 0:
-            break
-        if any(a <= i < b for a, b in spans):
-            start = i + len(old)
-            continue
-        out[i:i + len(old)] = new
-        start = i + len(old)
-    return bytes(out)
+from cmodule_spans import cmodule_source_spans, replace_outside
 
 
 def build_type_mapping(names, data):

@@ -93,7 +93,7 @@ FAIL=0
 #    实测产物内 gdbus 子串 58 处但独立串 0）。见 docs/06-pitfalls.md #16
 ARTIFACTS="scllqk-server scllqk-agent.so scllqk-gadget.so"
 for pat in 'js-loop' 'main-loop' 'pool-frida' 'gum-%d' 'frida:rpc' 'Frida/' \
-           'Frida[A-Z]' 'Gum[A-Z]' 'GLib-GIO' \
+           'Frida[A-Z]' 'GLib-GIO' \
            'frida-error-quark' 'gum-error-quark' 'linjector-' 'pool-%s' '27042' '27052' \
            'frida-agent' 'agent-raw' 'gum-js-loop' 'frida-main-loop' \
            'frida-eternal-agent' 'frida-agent-container' 'frida-agent-emulated' \
@@ -113,6 +113,27 @@ for pat in 'js-loop' 'main-loop' 'pool-frida' 'gum-%d' 'frida:rpc' 'Frida/' \
         fi
     done
 done
+# 5a-2. Gum[A-Z] 只允许出现在 CModule 嵌入 C 源码里（GumTlsKey /
+# GumInvocationContext 等是 C 类型，不能删；32 已保护这些 span）。
+python3 - <<'PY'
+import pathlib, re, sys
+sys.path.insert(0, "../scripts")
+from cmodule_spans import cmodule_source_spans
+bad = 0
+for f in ("scllqk-server", "scllqk-agent.so", "scllqk-gadget.so"):
+    b = pathlib.Path(f).read_bytes()
+    spans = cmodule_source_spans(b)
+    outside = 0
+    for m in re.finditer(rb"Gum[A-Z][A-Za-z0-9_]{0,40}", b):
+        if not any(a <= m.start() < z for a, z in spans):
+            outside += 1
+    if outside:
+        print(f"  ✗ {f}: CModule span 之外仍有 Gum[A-Z] x{outside}")
+        bad = 1
+    else:
+        print(f"  ✓ {f}: Gum[A-Z] 仅存在于 CModule C 源码 span")
+sys.exit(1 if bad else 0)
+PY
 # 5b. 替换特征必须在（从 identity.json 读，不硬编码）
 python3 - "$IDENTITY_ABS" <<'PY' || FAIL=1
 import json, subprocess, sys
