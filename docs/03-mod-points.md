@@ -57,8 +57,8 @@
 ### memfd / agent 资源名
 - PathTemplate `frida-agent-<arch>.so` → `scllqk-<arch>.so`（-agent- 后缀是特征）
 - AgentResource ×2 + emulated 分支 name ×2 + compat/build.py:301/308（frida 前缀漏网点）
-- memfd_create SELinux label `frida_memfd` → `scllqk_memfd`（linjector.vala:281）
-- 结果：`memfd:scllqk-64.so`
+- memfd_create SELinux label `frida_memfd` → `<label>_<mfdtype>`（B 档；后缀不再固定 `_memfd`，linjector.vala:281）
+- 结果：memfd 名本身是独立随机词根（无 `-64.so` 后缀），SELinux 类型名也不再带固定 `_memfd`
 
 ### SELinux（4 处必须同步，改一半 = spawn 崩）
 - patch.c 规则表 frida_file/frida_memfd 行 + frida_ensure_type ×2 + patch.c context 串

@@ -110,6 +110,7 @@ python3 - "$IDENTITY_ABS" <<'PY' || FAIL=1
 import json, subprocess, sys
 d = json.load(open(sys.argv[1]))
 r = d["roots"]
+mfdtype = r.get("mfdtype") or r["label"][:6]
 checks = [
     # ★ 2026-10-29 P3：memfd 4 flavor 独立词根（无横杠/数字），逐个查存在
     ("memfd 名 32", r["memfd32"]),
@@ -118,7 +119,8 @@ checks = [
     ("memfd 名 emulated-arm64", r["emuarm64"]),
     ("helper 临时名 32", r["hlp32"]),
     ("helper 临时名 64", r["hlp64"]),
-    ("selinux label", r["label"] + "_memfd"),
+    # B 档：memfd SELinux 类型后缀不再固定 _memfd
+    ("selinux label", r["label"] + "_" + mfdtype),
     ("socket 前缀", "/" + r["socket"] + "-"),
     # ⚠️ 30 在 49 之前跑：这里仍校验源码态 re.frida.server；
     #    产物级改成 re.<socket>.server 由 49 之后断言（见 build.yml）。
@@ -139,6 +141,13 @@ for name, needle in checks:
         fail = True
     else:
         print(f"  ✓ {name}: {needle}")
+# B 档防倒退：旧的固定 _memfd 类型不得再出现
+old_memfd_ctx = f"u:object_r:{r['label']}_memfd:s0"
+if old_memfd_ctx in blob:
+    print(f"  ✗ 旧 SELinux memfd 类型仍存在: {old_memfd_ctx}")
+    fail = True
+else:
+    print(f"  ✓ 旧 SELinux memfd 类型已清零")
 # ★ 2026-10-29 P3 防倒退：独立词根后不得再挂 -数字（旧 <root>-<arch> 链残留即中）
 #   SONAME 的 -raw 后缀无数字，不在此列，故只查 -\d
 import re

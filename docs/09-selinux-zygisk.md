@@ -14,10 +14,10 @@
      （Zygisk 必须往 zygote 注入 .so 并执行匿名内存，硬需求）
   → 此后 /sys/fs/selinux/policy 读取返回 EINVAL
      （stat 有大小 2166370 B，dd 读到 0 B）
-  → frida 启动时要读这份 policy，把自己的 <label>_memfd / <label>_file 类型
+  → frida 启动时要读这份 policy，把自己的 <label>_<mfdtype> / <label>_file 类型
      和 `domain self:process execmem` 规则写回内核；读不到就直接放弃
   → agent memfd 打不上标签，内核日志：
-     SELinux: Context u:object_r:<label>_memfd:s0 is not valid (left unmapped)
+     SELinux: Context u:object_r:<label>_<mfdtype>:s0 is not valid (left unmapped)
   → agent 加载失败 → 客户端看到 Agent connection closed
 ```
 
@@ -40,17 +40,17 @@ frida_sepolicy-<label>.zip     ← KSU / APatch 直接刷
   └── sepolicy.rule
 ```
 
-`sepolicy.rule` 内容（`<label>` 为本版词根）：
+`sepolicy.rule` 内容（`<label>` 为本版词根，`<mfdtype>` 为独立 6 字随机后缀）：
 
 ```
 type <label>_file file_type
 typeattribute <label>_file mlstrustedobject
-type <label>_memfd file_type
-typeattribute <label>_memfd mlstrustedobject
+type <label>_<mfdtype> file_type
+typeattribute <label>_<mfdtype> mlstrustedobject
 
 allow su <label>_file dir { search }
 allow su <label>_file file { open read getattr execute map }
-allow su <label>_memfd file { open read write getattr execute map }
+allow su <label>_<mfdtype> file { open read write getattr execute map }
 allow su su process execmem
 ```
 
@@ -155,4 +155,4 @@ B 补丁跳过 `setfilecon` 后，memfd 的标签是 `u:r:ksu:s0`，不再出现
 /proc/<pid>/fd/9 -> /memfd:ycnnqbc (deleted) : u:r:ksu:s0
 ```
 
-检测方从 fd 标签里看不到 `<label>_memfd`，比原来更干净。
+检测方从 fd 标签里看不到 `<label>_<mfdtype>`，比原来更干净。

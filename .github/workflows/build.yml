@@ -265,7 +265,7 @@ jobs:
           ls -l out/scllqk-server out/scllqk-agent.so
 
       - name: Generate KSU sepolicy module
-        # 独立 KSU/APatch 模块：把 <label>_file / <label>_memfd 类型和 execmem
+        # 独立 KSU/APatch 模块：把 <label>_file / <label>_<mfdtype> 类型和 execmem
         # 规则在开机时打进内核策略，这样 frida 不必再读 /sys/fs/selinux/policy
         # 去改写策略（装了 Zygisk 实现后那份文件读不出来，见 docs/09）。
         run: |
@@ -361,7 +361,7 @@ jobs:
             - `gtypes-p5.json`：server/agent 的 P5 改名映射（`subprojects`、
               `bindings/gumjs/gumv8`）
             - `frida_sepolicy-<label>.zip`：**KSU/APatch 独立模块**，开机把
-              `<label>_file` / `<label>_memfd` 类型和 `execmem` 规则打进内核策略。
+              `<label>_file` / `<label>_<mfdtype>` 类型和 `execmem` 规则打进内核策略。
               装了 Zygisk 实现（OnyxZygisk / ZygiskNext）后
               `/sys/fs/selinux/policy` 读不出来，frida 无法自行注入类型，
               agent 会以 `Agent connection closed unexpectedly` 失败 ——

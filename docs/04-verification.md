@@ -6,7 +6,7 @@
    gmain / js-loop / main-loop / pool- / gum-%d / frida:rpc / Frida/ /
    frida-error-quark / gum-error-quark / linjector- / 27042 / 27052
    （gdbus 用词边界 `\bgdbus\b` —— 符号残留可接受）
-2. **替换特征必须在**：scllqk_memfd / re.scllqk.server / scllqk-agent / Scllqk/ / wrkr- / 33333
+2. **替换特征必须在**：`<label>_<mfdtype>` / re.<socket>.server / scllqk-agent / Scllqk/ / wrkr- / 33333
 3. **ELF 结构**（NDK llvm-readelf）：
    - agent.so：SONAME=`libscllqk-agent-raw.so`、dynsym 含 `scllqk_agent_main` + `JNI_OnLoad`
    - server：DYN PIE、NEEDED 仅 libm/liblog/libdl/libc

@@ -3,7 +3,7 @@
 
 背景
 ----
-frida 启动时读 /sys/fs/selinux/policy 把自己的 `<label>_memfd` / `<label>_file`
+frida 启动时读 /sys/fs/selinux/policy 把自己的 `<label>_<mfdtype>` / `<label>_file`
 类型和 execmem 规则写回内核。装了任何 Zygisk 实现之后 KernelSU 会先打策略补丁，
 此后该文件读取返回 EINVAL —— frida 放弃注入类型，memfd 打标打不上，agent 加载
 失败，客户端只看到 `Agent connection closed unexpectedly`（没有任何诊断信息）。
@@ -37,7 +37,8 @@ if not CORE.is_dir():
     sys.exit(f"✗ 不是 frida 源码树: {TREE}")
 
 LABEL = json.loads(Path(args.identity).read_text(encoding="utf-8"))["roots"]["label"]
-MEMFD_CTX = f"u:object_r:{LABEL}_memfd:s0"
+MFDTYPE = json.loads(Path(args.identity).read_text(encoding="utf-8"))["roots"].get("mfdtype") or LABEL[:6]
+MEMFD_CTX = f"u:object_r:{LABEL}_{MFDTYPE}:s0"
 FILE_CTX = f"u:object_r:{LABEL}_file:s0"
 
 applied = []

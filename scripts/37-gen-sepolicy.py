@@ -7,7 +7,7 @@ frida 启动时会读 /sys/fs/selinux/policy、把自己的 `frida_memfd` / `fri
 类型和 execmem 规则写回内核。但装了任何 Zygisk 实现（OnyxZygisk / ZygiskNext）
 之后，KernelSU 会在 post-fs-data 阶段把模块的 sepolicy.rule 打进内核策略，
 此后 selinuxfs 的 policy 读取返回 EINVAL —— frida 拿不到 policy 就无法注入类型，
-agent memfd 打标失败（内核日志 `Context u:object_r:<root>_memfd:s0 is not valid
+agent memfd 打标失败（内核日志 `Context u:object_r:<root>_<mfdtype>:s0 is not valid
 (left unmapped)`），客户端表现为 `Agent connection closed unexpectedly`。
 
 解法：让 frida 完全不需要改内核策略 —— 由本模块在开机时把这几个类型和 allow
@@ -67,7 +67,7 @@ name=Frida SELinux Rules
 version={version}
 versionCode={version_code}
 author=ScllQk
-description=为 scllqk-server 补 SELinux 类型与 execmem 规则（label={label}），使 frida 无需改写内核策略即可加载 agent
+description=为 scllqk-server 补 SELinux 类型与 execmem 规则（label={label} mfdtype={mfdtype}），使 frida 无需改写内核策略即可加载 agent
 """
 
 # 权限集合说明：
@@ -89,8 +89,8 @@ RULES_TEMPLATE = """# frida (scllqk) SELinux rules —— 由 scripts/37-gen-sep
 # ---- 类型定义（必须在使用之前）----
 type {label}_file file_type
 typeattribute {label}_file mlstrustedobject
-type {label}_memfd file_type
-typeattribute {label}_memfd mlstrustedobject
+type {label}_{mfdtype} file_type
+typeattribute {label}_{mfdtype} mlstrustedobject
 
 # ---- 磁盘文件（helper / pipe 落地）----
 allow su {label}_file dir {{ search }}
@@ -99,8 +99,8 @@ allow ksu {label}_file dir {{ search }}
 allow ksu {label}_file file {{ open read getattr execute map }}
 
 # ---- agent memfd（真正让 agent 起起来的那条）----
-allow su {label}_memfd file {{ open read write getattr execute map }}
-allow ksu {label}_memfd file {{ open read write getattr execute map }}
+allow su {label}_{mfdtype} file {{ open read write getattr execute map }}
+allow ksu {label}_{mfdtype} file {{ open read write getattr execute map }}
 
 # ---- 降级路径（frida 读不到 policy 时不打标，memfd 继承自身域类型）----
 #      B 补丁（scripts/16）在策略打不上时跳过 setfilecon，此时 memfd 的标签就是
@@ -123,8 +123,11 @@ def main() -> int:
 
     ident = json.loads(Path(args.identity).read_text(encoding="utf-8"))
     label = ident["roots"]["label"]
+    mfdtype = ident["roots"].get("mfdtype") or label[:6]
     if not label.isalpha():
         raise SystemExit(f"✗ label {label!r} 非纯字母，sepolicy 类型名不允许其它字符")
+    if not mfdtype.isalpha():
+        raise SystemExit(f"✗ mfdtype {mfdtype!r} 非纯字母，sepolicy 类型名不允许其它字符")
 
     out = Path(args.out)
     mod = out / MODULE_ID
@@ -132,10 +135,10 @@ def main() -> int:
 
     (mod / "module.prop").write_text(
         MODULE_PROP.format(id=MODULE_ID, version=args.version,
-                           version_code=args.version, label=label),
+                           version_code=args.version, label=label, mfdtype=mfdtype),
         encoding="utf-8")
     (mod / "sepolicy.rule").write_text(
-        RULES_TEMPLATE.format(label=label), encoding="utf-8")
+        RULES_TEMPLATE.format(label=label, mfdtype=mfdtype), encoding="utf-8")
     pfd = mod / "post-fs-data.sh"
     pfd.write_text(POST_FS_DATA, encoding="utf-8")
     pfd.chmod(0o755)
@@ -153,9 +156,9 @@ def main() -> int:
     # 自检：类型名必须与实际二进制的词根一致（漏改会静默失效）
     rule = (mod / "sepolicy.rule").read_text(encoding="utf-8")
     for token in (f"type {label}_file file_type",
-                  f"type {label}_memfd file_type",
-                  f"allow su {label}_memfd file",
-                  f"allow ksu {label}_memfd file",
+                  f"type {label}_{mfdtype} file_type",
+                  f"allow su {label}_{mfdtype} file",
+                  f"allow ksu {label}_{mfdtype} file",
                   "allow su su process execmem",
                   "allow ksu ksu process execmem"):
         if token not in rule:

@@ -184,14 +184,14 @@ jobs:
           set -e
           python3 - <<'PY'
           import json
-          json.dump({"roots": {"label": "abcdefg"}}, open("/tmp/id.json", "w"))
+          json.dump({"roots": {"label": "abcdefg", "mfdtype": "vwxyzq"}}, open("/tmp/id.json", "w"))
           PY
           python3 scripts/37-gen-sepolicy.py --identity /tmp/id.json --out /tmp/sepo
           rule=/tmp/sepo/frida_sepolicy/sepolicy.rule
           grep -q '^type abcdefg_file file_type' "$rule"
-          grep -q '^type abcdefg_memfd file_type' "$rule"
-          grep -q 'allow su abcdefg_memfd file' "$rule"
-          grep -q 'allow su su process execmem' "$rule"
+          grep -q '^type abcdefg_vwxyzq file_type' "$rule"
+          grep -q '^allow su abcdefg_vwxyzq file' "$rule"
+          grep -q '^allow su su process execmem' "$rule"
           grep -q '^id=frida_sepolicy' /tmp/sepo/frida_sepolicy/module.prop
           unzip -l /tmp/sepo/frida_sepolicy-abcdefg.zip | grep -q module.prop
           unzip -l /tmp/sepo/frida_sepolicy-abcdefg.zip | grep -q sepolicy.rule

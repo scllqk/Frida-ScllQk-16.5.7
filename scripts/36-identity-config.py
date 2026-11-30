@@ -40,6 +40,7 @@ ALPHABET = "qzxvjwkhbnpcyse"
 # 词根长度（各面可不同，但都 ≥ 5）
 LEN_THREAD = 6        # 线程名主体
 LEN_MEMFD = 7         # memfd 资源名
+LEN_MFDTYPE = 6       # SELinux memfd 类型后缀（替代固定 _memfd）
 LEN_LABEL = 8         # SELinux type
 LEN_SOCKET = 5        # abstract socket 前缀
 LEN_UA = 6            # HTTP User-Agent / Server 头
@@ -104,6 +105,7 @@ def build(explicit_seed):
             "hlp32": gen_root(rng, LEN_MEMFD, used),
             "hlp64": gen_root(rng, LEN_MEMFD, used),
             "label": gen_root(rng, LEN_LABEL, used),
+            "mfdtype": gen_root(rng, LEN_MFDTYPE, used),
             "socket": gen_root(rng, LEN_SOCKET, used),
             "ua": gen_root(rng, LEN_UA, used),
             "entry": gen_root(rng, LEN_ENTRY, used),

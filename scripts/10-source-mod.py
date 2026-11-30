@@ -48,6 +48,10 @@ R_H32, R_H64 = ROOTS["hlp32"], ROOTS["hlp64"]
 R_GADGET = ROOTS["gadget"]
 R_HELPER = ROOTS["helper"]
 R_LABEL = ROOTS["label"]
+# B 档：SELinux memfd 类型后缀，替代固定 "_memfd"；旧 identity 回退到 label 前 6 位，
+# 保证 10/16/37 三处一致。
+R_MFDTYPE = ROOTS.get("mfdtype") or R_LABEL[:6]
+R_MEMFD_TYPE = f"{R_LABEL}_{R_MFDTYPE}"
 R_SOCKET = ROOTS["socket"]
 R_UA = ROOTS["ua"]
 R_ENTRY = ROOTS["entry"]
@@ -361,15 +365,17 @@ sub(build_py, 'name="frida-agent-arm64.so"', f'name="{R_EB}"',
     label="build.py emulated arm64 资源名")
 
 # ---------------------------------------------------------------------------
-print("==> [7/12] SELinux label：frida_memfd/frida_file -> <label>_memfd/<label>_file")
+print("==> [7/12] SELinux label：frida_memfd/frida_file -> <label>_<mfdtype>/<label>_file")
 # ⚠️ 注意：patch.c 规则表 + ensure_type + linjector.vala fsetfilecon + pipe.vala 四处必须同步改，
 # 改一半 = spawn 崩。frida_file 是注入流程依赖（v4 实测单独改 frida_file 本身 OK，
 # 但必须规则表同步），整组一起改才安全。
+# B 档：memfd 类型后缀不再固定 "_memfd"，改用 identity.roots.mfdtype（6 字随机），
+# 避免 "u:object_r:<label>_memfd:s0" 这个模式被扫。
 patch_c = CORE / "lib" / "selinux" / "patch.c"
 sub(patch_c, '"frida_file"', f'"{R_LABEL}_file"', label="patch.c frida_file 规则表+ensure")
-sub(patch_c, '"frida_memfd"', f'"{R_LABEL}_memfd"', label="patch.c frida_memfd 规则表+ensure")
+sub(patch_c, '"frida_memfd"', f'"{R_MEMFD_TYPE}"', label="patch.c frida_memfd 规则表+ensure")
 sub(CORE / "src" / "linux" / "linjector.vala", '"u:object_r:frida_memfd:s0"',
-    f'"u:object_r:{R_LABEL}_memfd:s0"', label="linjector fsetfilecon")
+    f'"u:object_r:{R_MEMFD_TYPE}:s0"', label="linjector fsetfilecon")
 regex_sub(CORE / "src" / "linux" / "linjector.vala",
           r'u:object_r:frida_file:s0', f'u:object_r:{R_LABEL}_file:s0',
           expect=2, label="linjector frida_file context x2")

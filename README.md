@@ -8,7 +8,7 @@ Release 发布 server / gadget 两件套 + 一个 KSU 补丁模块（agent 只�
 | `scllqk-server` | 服务端，唯一需要部署的文件（helper/agent 编译期内嵌，运行时走 memfd） |
 | `scllqk-gadget.so` | gadget 形态（喂给 ZygiskGadget，只支持 attach） |
 | `frida_sepolicy-<词根>.zip` | KSU 模块：给 `su`/`ksu` 域补 `allow`，解决 Zygisk 装了之后 policy 读不到 |
-| `build-identity.json` | 本次构建的身份词根表（label / java / gadget / memfd…） |
+| `build-identity.json` | 本次构建的身份词根表（label / mfdtype / java / gadget / memfd…） |
 | `md5sums.txt` | 产物校验和 |
 
 流水线：
@@ -97,11 +97,12 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 装了任何 Zygisk 实现（OnyxZygisk / ZygiskNext）后，KernelSU 会在 `post-fs-data` 往内核策略里
 加类型与 `execmem`，此后 `/sys/fs/selinux/policy` **读不到**（EINVAL），frida 原本的
 「给 memfd 打 `*_memfd` 标签」必然失败，表现为 `agent connection closed unexpectedly`。
+（当前版本已把固定 `_memfd` 后缀改成每版随机的 `<mfdtype>`，见 `36`/`37`。）
 
 两处根因修复：
 
 1. `scripts/16-selinux-fallback.py`（改源码）：policy 读不到时跳过 `setfilecon`，
-   失败时打印真实原因；memfd 落到自身域（`u:r:ksu:s0`），顺带**少一个 `<label>_memfd` 指纹**；
+   失败时打印真实原因；memfd 落到自身域（`u:r:ksu:s0`），顺带**少一个 `<label>_<mfdtype>` 指纹**；
 2. `scripts/37-gen-sepolicy.py`（生成 KSU 模块）：`su` + `ksu` 双域、补
    `allow <dom> <dom> file {…}` 与 `process execmem`，并自带 `post-fs-data.sh` 自 apply
    （该版 KSU 开机只应用 `type`，不应用 `allow`）。
