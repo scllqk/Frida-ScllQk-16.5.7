@@ -22,7 +22,7 @@
 |---|---|
 | 枚举 nick 可改 | 来自 `g_enum_register_static`，源码里没有 `g_enum_from_string` / `g_enum_get_value_by_nick` 调用；改串不改值 |
 | `FRIDA_V8_EXTRA_FLAGS` 必须保留 | `gumv8scriptbackend.cpp` 里真实 `g_getenv`，是用户可设的环境变量 |
-| `__FILE__` 路径可改 | 只进 `g_assertion_message`；带扩展名的串才动，`frida-ctrl` / `frida-context` / `frida-portal` 保持原样 |
+| `__FILE__` 路径可改 | 只进 `g_assertion_message`；带扩展名的串才动，`frida-ctrl` / `frida-context` 保持原样（`frida-portal` 仅改两条错误文案，见 A 档） |
 | `gum_*` 不可改 | CModule 运行时按符号名 `dlsym`，改名 = 废掉 CModule |
 | `re.frida.*` / `frida:rpc` / `GET /ws` 不可改 | 跨进程 wire 常量 |
 
@@ -89,3 +89,19 @@ P3 是纯字符串替换（不改代码路径），真机 `accept3` 10/10 通过
 两层独立：行为层删的是「会不会去 hook libart」，名字层删的是「静态扫到 frida 的命名」。
 只做名字层，`art::Dbg::` 之类的行为痕迹仍在；只做行为层，`FRIDA_*`/`GUM_*`/
 `subprojects/frida-` 仍会出现在 `strings` 里。
+
+## A 档（2026-11-30）：低风险残留清理
+
+在 P6 四条之外，补进 `49-patch-misc-strings.py` 的六组纯字符串替换（全部等长）：
+
+| 旧串 | 新串 | 实测依据 |
+|---|---|---|
+| `re.frida.server` | `re.<socket>.server` | stock 16.5.7 客户端 `_frida.abi3.so` 里 `re.frida.server = 0`；只是临时目录名 |
+| `Unload is not allowed with frida-portal` | `<w>-portal` 版本 | 纯错误文案，不是查找键 |
+| `Session migration is not supported with frida-portal` | 同上 | 纯错误文案 |
+| `linjector` | 9 字词根 | 只出现在 `__FILE__` 断言路径 `.../linjector.vala` |
+| `-isystem /frida ...` / NUL 包围的 `/frida/` | `/<w>` 版本 | 编译参数/构建路径；**不能裸替换 `/frida`**，否则会误伤 `/re/frida/*` D-Bus 对象路径 |
+
+未动：`frida-ctrl` / `frida-context`（改名曾导致 `ProtocolError`，stock 客户端也含
+`frida-context`）、`re.frida.*` / `/re/frida/*`（wire）、`gum_*`（CModule）、
+`frida:rpc`（运行时缓冲，靠 KPM sanitize）。

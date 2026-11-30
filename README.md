@@ -16,7 +16,7 @@ Release 发布 server / gadget 两件套 + 一个 KSU 补丁模块（agent 只�
 ```
 第一次构建（server / agent / gadget 基础版）：
 00-fetch-source → 10-source-mod → 38-relabel-internal → 16-selinux-fallback
-              → 15-rename-meson-refs → 20-build → 30-postbuild(31/32/33/34/34b/35/36/39/41)
+              → 15-rename-meson-refs → 20-build → 30-postbuild(31/32/33/34/34b/35/36/39/41/49)
 
 第二次构建（只出 gadget 强化版，47-build-gadget-extra.sh）：
 重铺源码 → 10 → 38 → 45(B1-B3/D1) → 16 → 15 → 20-build → 34/34b
@@ -82,6 +82,7 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 | `38-relabel-internal.py` | `Frida._java/_objc/_swift`、`_loadJava/_loadObjC/_loadSwift`（QuickJS + V8 两套引擎）、`…by frida-gadget` 文案、gadget 线程名 `frida-gadget` | server 4/4/4 + 6，agent 2/2/2 + 3，gadget 线程名 1 |
 | `39-patch-enum-nicks.py` | 枚举 nick 前缀 `FRIDA_`（5+1 字节）/ `GUM_`（3+1 字节）等长替换 | 155→2（保留 `FRIDA_V8_EXTRA_FLAGS`）、946→0 |
 | `41-patch-source-paths.py` | `__FILE__` 断言路径里的 `subprojects/frida-` 等长替换 | server 82 条/98 处，agent 30 条 |
+| `49-patch-misc-strings.py` | P6/A 杂项：构建路径、`frida_context`、sourceURL、`re.frida.server`、`frida-portal` 文案、`linjector`、`/frida` 编译参数 | 全部等长；不碰 `re.frida.*` / `/re/frida/*` / `gum_*` / `frida:rpc` |
 
 理由与边界：
 

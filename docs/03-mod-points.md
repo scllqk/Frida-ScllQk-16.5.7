@@ -14,7 +14,7 @@
 | 5 | agent .so 名 / memfd 名 | dl_iterate_phdr/maps | ✅ scllqk-\<arch\>.so |
 | 6 | frida:rpc 协议串 | 遍历端口发 D-Bus 查询 | ✅ Base64 + join 防折叠 |
 | 7 | abstract socket /frida- | /proc/net/unix | ✅ /scllq- 边界正则 |
-| 8 | D-Bus 地址 re.frida.server | 进程内 D-Bus | ✅ re.scllqk.server（接口名保留） |
+| 8 | D-Bus 地址 re.frida.server | 进程内 D-Bus | ✅ 49 产物级改 `re.<socket>.server`（wire 接口名保留） |
 | 9 | HTTP User-Agent Frida/ | WebSocket 握手抓包 | ✅ Scllqk/ ×3 |
 | 10 | TracerPid 非零 | /proc/self/status | ❌ 官方未解决，行为层 |
 | 11 | Java 层特征 | 反射/ART | ✅ npm 包串全清（34 脚本） |

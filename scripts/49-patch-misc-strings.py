@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""P6：零风险杂项字符串（构建路径 / 断言文案 / sourceURL）。
+"""P6/A 档：零风险杂项字符串（构建路径 / 断言文案 / sourceURL / 临时目录 / 纯文案）。
 
-这四条不碰任何协议、GType、符号名，纯字符串池内容，等长替换后行为不变：
+这些串不碰任何 wire 协议、GType 查找键或 CModule 符号，纯字符串池内容，
+等长替换后行为不变：
 
     /frida/frida/              构建机路径（gettext locale 目录），服务器产物里 10 处
     frida_context              断言文案 "frida_context != null"，3 处
     _frida_worker_runtime.js   script sourceURL，2 处
     _on_frida_thread           `frida_<label>_schedule_on_frida_thread` 的后半段，1 处
+    re.frida.server            D-Bus 临时目录名（stock 客户端 0 命中），1 处
+    frida-portal 错误文案      2 条纯文案，各 2 份（server/agent）
+    linjector                  仅 __FILE__ 断言路径里的源文件名，1 处
+    /frida                     编译参数路径（-isystem /frida ...），4 处
 
 `frida` 这 5 个字母逐字符换成同形词根（全小写），长度与分隔符不变。
+`linjector` 用 9 字词根，保持 9 字节。
 不动的：`re.frida.*`（协议）、`/re/frida/*`（D-Bus 对象路径）、`Frida.*`（JS API）、
 `frida_<label>_*` Vala 断言名（98 条，可能被 GType 按名查找）、`gum_*`（CModule dlsym）。
 
 用法:
-    python3 scripts/49-patch-misc-strings.py out/scllqk-server out/scllqk-agent.so \
+    python3 scripts/49-patch-misc-strings.py out/scllqk-server out/scllqk-agent.so \\
         --identity build-identity.json --map dist/gtypes-p6.json
     ... --check
 """
@@ -28,25 +34,52 @@ import sys
 
 LOWER = string.ascii_lowercase
 
-# (标签, 旧串, 新串模板；{w} 会被替换成 5 字词根)
+# (标签, 旧串, 新串模板, 词根长度；{w}=词根，{socket}=identity.roots.socket)
 PATTERNS = [
-    ("build-path", "/frida/frida/", "/{w}/{w}/"),
-    ("context-assert", "frida_context", "{w}_context"),
-    ("worker-runtime", "_frida_worker_runtime.js", "_{w}_worker_runtime.js"),
-    ("schedule-thread", "_on_frida_thread", "_on_{w}_thread"),
+    ("build-path", "/frida/frida/", "/{w}/{w}/", 5),
+    ("context-assert", "frida_context", "{w}_context", 5),
+    ("worker-runtime", "_frida_worker_runtime.js", "_{w}_worker_runtime.js", 5),
+    ("schedule-thread", "_on_frida_thread", "_on_{w}_thread", 5),
+    # A 档：临时目录名。stock 16.5.7 客户端 strings 里 re.frida.server = 0。
+    ("dbus-dir", "re.frida.server", "re.{socket}.server", None),
+    # A 档：仅错误文案，不是查找键；保持 "-portal" 结构不变。
+    ("portal-unload", "Unload is not allowed with frida-portal",
+     "Unload is not allowed with {w}-portal", 5),
+    ("portal-migrate", "Session migration is not supported with frida-portal",
+     "Session migration is not supported with {w}-portal", 5),
+    # A 档：__FILE__ 路径里的源文件名；只改 9 字节标识符。
+    ("linjector-file", "linjector", "{w}", 9),
+    # A 档：编译参数里的 /frida 路径。不能裸替换 /frida —— 会误伤
+    # /re/frida/* D-Bus 对象路径；只改两条确切构建串。
+    ("build-compiler", "-isystem /frida -isystem /frida/capstone",
+     "-isystem /{w} -isystem /{w}/capstone", 5),
+    ("build-standalone", "\x00/frida/\x00", "\x00/{w}/\x00", 5),
 ]
 
 
-def derive_word(seed: str, key: str, data: bytes) -> str:
+def derive_word(seed: str, key: str, data: bytes, n: int, taken: set[str]) -> str:
     attempt = 0
     while True:
         h = hashlib.blake2b(f"{seed}|p6|{key}|{attempt}".encode(), digest_size=16).hexdigest()
-        w = "".join(LOWER[int(h[i * 2 : i * 2 + 2], 16) % 26] for i in range(5))
-        if w not in ("flida", "fr1da") and w.encode() not in data:
+        w = "".join(LOWER[int(h[i * 2 : i * 2 + 2], 16) % 26] for i in range(n))
+        if w not in ("flida", "fr1da") and w not in taken and w.encode() not in data:
             return w
         attempt += 1
         if attempt > 500:
             raise RuntimeError(f"派生词根失败: {key}")
+
+
+def build_new(seed: str, key: str, tpl: str, n: int, data: bytes,
+              taken: set[str], socket_root: str) -> str:
+    if "{socket}" in tpl:
+        if len(socket_root) != 5:
+            raise SystemExit(f"✗ identity.roots.socket 必须是 5 字符，实际 {socket_root!r}")
+        w = socket_root
+        taken.add(w)
+    else:
+        w = derive_word(seed, key, data, n or 5, taken)
+        taken.add(w)
+    return tpl.format(w=w, socket=socket_root)
 
 
 def main() -> int:
@@ -57,34 +90,46 @@ def main() -> int:
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
 
-    seed = json.loads(args.identity.read_text())["seed"]
+    ident = json.loads(args.identity.read_text())
+    seed = ident["seed"]
+    socket_root = (ident.get("roots") or {}).get("socket") or ""
+    if not socket_root:
+        raise SystemExit("✗ identity 缺少 roots.socket")
 
     if args.map.exists():
-        plan = list(json.loads(args.map.read_text()).items())
+        plan = json.loads(args.map.read_text())
     elif args.check:
         print(f"✗ --check 需要既有映射表 {args.map}", file=sys.stderr)
         return 1
     else:
-        plan = None
+        plan = {}
+
+    # 新构建或旧 map：补齐缺失项；--check 时缺项直接失败。
+    derived = False
+    for key, _old, _tpl, _n in PATTERNS:
+        if key not in plan:
+            if args.check:
+                print(f"✗ 映射表缺少新项 {key}（请先正常跑一次）", file=sys.stderr)
+                return 1
+            derived = True
+
+    if derived:
+        # 用第一份产物的字节做「新词不得预先存在」校验。
+        sample = args.files[0].read_bytes()
+        taken: set[str] = set()
+        for key, _old, tpl, n in PATTERNS:
+            if key not in plan:
+                plan[key] = build_new(seed, key, tpl, n, sample, taken, socket_root)
+        args.map.parent.mkdir(parents=True, exist_ok=True)
+        args.map.write_text(json.dumps(plan, indent=2) + "\n")
+        print(f"词根映射写入 {args.map}")
+
+    pairs = [(old, plan[key]) for key, old, _tpl, _n in PATTERNS]
 
     failed = False
     for path in args.files:
         data = path.read_bytes()
         size = len(data)
-
-        if plan is None:
-            taken: set[str] = set()
-            pairs = []
-            for key, old, tpl in PATTERNS:
-                w = derive_word(seed, key, data)
-                taken.add(w)
-                pairs.append((old, tpl.format(w=w)))
-            plan = pairs
-            args.map.parent.mkdir(parents=True, exist_ok=True)
-            args.map.write_text(json.dumps(dict(plan), indent=2) + "\n")
-            print(f"词根映射写入 {args.map}")
-        else:
-            pairs = plan
 
         print(f"== {path} ({size} B)")
         for old, new in pairs:
@@ -95,17 +140,17 @@ def main() -> int:
                 # 只要求旧串归零；某些串只存在于 server（例如 schedule_on_*），
                 # 在 agent 里 absent 不是错误。新词是否落地由 CI 侧跨文件断言。
                 ok = before == 0
-                print(f"  [{'OK' if ok else 'BAD'}] {old:28s} old={before} new={after}")
+                print(f"  [{'OK' if ok else 'BAD'}] {old:42s} old={before} new={after}")
                 failed |= not ok
                 continue
             if before == 0 and after > 0:
-                print(f"  [skip] {old:28s} 已替换")
+                print(f"  [skip] {old:42s} 已替换")
                 continue
             if before == 0:
-                print(f"  [warn] {old:28s} 未命中")
+                print(f"  [warn] {old:42s} 未命中")
                 continue
             data = data.replace(ob, nb)
-            print(f"  [ok]   {old:28s} -> {new} x{before}")
+            print(f"  [ok]   {old:42s} -> {new} x{before}")
 
         if args.check:
             continue

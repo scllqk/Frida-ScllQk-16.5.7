@@ -196,6 +196,14 @@ TracerPid: 0
 刻意不动的：`re.frida.*`（76）、`/re/frida/*` D-Bus 路径（27）、`Frida.*`（17）、
 `frida_<label>_*` Vala 断言名（98，可能被 GType 按名查找）、`gum_*`（CModule dlsym）。
 
+### A 档追加（2026-11-30）
+
+`49-patch-misc-strings.py` 在 P6 四条之外又加了六组纯字符串：
+`re.frida.server → re.<socket>.server`、两条 `frida-portal` 错误文案、
+`linjector → 9 字词根`、`-isystem /frida ...` 与 NUL 包围的 `/frida/` 构建路径。
+全部等长；`/re/frida/*`、`re.frida.*`、`gum_*`、`frida:rpc` 仍保持不动。
+`frida-ctrl` / `frida-context` 仍保留（改名曾导致 `ProtocolError`）。
+
 真机（`scllqk-p6` pid 9655，exe sha `5b2fb68c…`）：
 
 | 套件 | 结果 |

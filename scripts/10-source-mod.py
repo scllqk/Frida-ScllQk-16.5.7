@@ -437,10 +437,11 @@ for f in (CORE / "src").rglob("*-helper-process.vala"):
         changed.append((f.name + " helper blob 引用", str(f.relative_to(TREE)), n))
         print(f"  [ok] {f.name:<42} helper blob x{n}")
 # ---------------------------------------------------------------------------
-print("==> [9/12] DEFAULT_DIRECTORY 保持 re.frida.server（stock 客户端兼容）")
-# ⚠️ 不要改成 re.<socket>.server：这只是 TemporaryDirectory 的临时目录名，
-#    官方客户端/工具链按 re.frida.server 查（改名实测导致 agent connection closed）。
-#    真正的 wire 接口名 re.frida.HostSession16 等本来就没动。
+print("==> [9/12] DEFAULT_DIRECTORY 源码保持 re.frida.server（49 产物级改 <socket>）")
+# 源码这里不动：re.frida.server 只是 TemporaryDirectory 的临时目录名，不是 wire 接口名。
+# stock 16.5.7 客户端 strings 里 re.frida.server = 0（2026-11-30 实测），
+# 因此由 49-patch-misc-strings.py 在产物级等长改成 re.<socket>.server；
+# 真正的 wire 接口名 re.frida.HostSession16 等仍保持原样。
 
 # ---------------------------------------------------------------------------
 # SELinux: /sys/fs/selinux/policy 在部分内核/设备上可存在但读取失败(EINVAL)，

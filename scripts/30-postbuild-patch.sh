@@ -120,7 +120,8 @@ checks = [
     ("helper 临时名 64", r["hlp64"]),
     ("selinux label", r["label"] + "_memfd"),
     ("socket 前缀", "/" + r["socket"] + "-"),
-    # ⚠️ D-Bus 临时目录名保持 re.frida.server（stock 客户端兼容，见 10-source-mod 第 9 组）
+    # ⚠️ 30 在 49 之前跑：这里仍校验源码态 re.frida.server；
+    #    产物级改成 re.<socket>.server 由 49 之后断言（见 build.yml）。
     ("D-Bus 目录", "re.frida.server"),
     # HTTP 头用 roots.ua —— 源码级（第 4 组）已把 "Frida/" 改成 "<ua>/"，
     # artifact_reps["Frida/"] 为空表示"产物级不再替换"（避免期望一个不存在的串）

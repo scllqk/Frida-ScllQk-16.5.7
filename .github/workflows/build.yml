@@ -213,27 +213,52 @@ jobs:
             --identity build-identity.json --map dist/gtypes-p5.json --batch p5 --check
           ls -l out/scllqk-server out/scllqk-agent.so
 
-      - name: 'Patch misc strings (P6: build path / assert text / sourceURL)'
-        # 四条零风险杂项：/frida/frida/ 构建路径、frida_context 断言文案、
-        # _frida_worker_runtime.js sourceURL、_on_frida_thread 后半段。
+      - name: 'Patch misc strings (P6/A: build paths / assert text / temp dir / portal text)'
+        # A 档零风险杂项：/frida/frida/ 构建路径、frida_context 断言文案、
+        # _frida_worker_runtime.js sourceURL、_on_frida_thread 后半段、
+        # re.frida.server 临时目录、frida-portal 两条错误文案、linjector 源文件名、
+        # -isystem /frida 编译参数。
         # 不碰 re.frida.*（协议）、/re/frida/*（D-Bus 对象路径）、Frida.*（JS API）、
         # frida_<label>_*（Vala 断言名，可能被 GType 按名查找）、gum_*（CModule dlsym）。
         run: |
           python3 scripts/49-patch-misc-strings.py \
             out/scllqk-server out/scllqk-agent.so \
             --identity build-identity.json --map dist/gtypes-p6.json
-          cnt() { { grep -a -o -F -- "$1" "$2" || true; } | wc -l | tr -d ' '; }
-          for f in out/scllqk-server out/scllqk-agent.so; do
-            for pat in /frida/frida/ frida_context _frida_worker_runtime.js _on_frida_thread; do
-              n=$(cnt "$pat" "$f"); if [ "$n" != "0" ]; then echo "✗ $f 残留 $pat x$n"; exit 1; fi
-            done
-          done
-          # 新词至少要在 server 上真实出现（agent 里不一定有 schedule 串）
-          for new in $(python3 -c 'import json,sys;print(" ".join(json.load(open(sys.argv[1])).values()))' dist/gtypes-p6.json); do
-            if [ "$(cnt "$new" out/scllqk-server)" = "0" ]; then
-              echo "✗ server 缺少新词 $new"; exit 1
-            fi
-          done
+          python3 - <<'PY'
+          import pathlib, sys
+          pats = [
+              b"/frida/frida/",
+              b"frida_context",
+              b"_frida_worker_runtime.js",
+              b"_on_frida_thread",
+              b"re.frida.server",
+              b"Unload is not allowed with frida-portal",
+              b"Session migration is not supported with frida-portal",
+              b"linjector",
+              b"-isystem /frida",
+              b"\x00/frida/\x00",
+          ]
+          for f in ("out/scllqk-server", "out/scllqk-agent.so"):
+              data = pathlib.Path(f).read_bytes()
+              for p in pats:
+                  n = data.count(p)
+                  if n:
+                      print(f"✗ {f} 残留 {p!r} x{n}")
+                      sys.exit(1)
+          print("P6/A 旧串归零 OK")
+          PY
+          # 新词至少要在 server 上真实出现（agent 里不一定有 schedule 串）；
+          # 用 Python 读 map，避免 shell for 按空格切碎含空格的 portal 文案。
+          python3 - <<'PY'
+          import json, pathlib, sys
+          m = json.load(open("dist/gtypes-p6.json"))
+          data = pathlib.Path("out/scllqk-server").read_bytes()
+          for k, v in m.items():
+              if v.encode() not in data:
+                  print(f"✗ server 缺少新词 {k}: {v}")
+                  sys.exit(1)
+          print("P6/A 新词落地 OK")
+          PY
           python3 scripts/49-patch-misc-strings.py \
             out/scllqk-server out/scllqk-agent.so \
             --identity build-identity.json --map dist/gtypes-p6.json --check
