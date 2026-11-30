@@ -100,7 +100,7 @@ P3 是纯字符串替换（不改代码路径），真机 `accept3` 10/10 通过
 | `Unload is not allowed with frida-portal` | `<w>-portal` 版本 | 纯错误文案，不是查找键 |
 | `Session migration is not supported with frida-portal` | 同上 | 纯错误文案 |
 | `linjector` | 9 字词根 | 只出现在 `__FILE__` 断言路径 `.../linjector.vala` |
-| `-isystem /frida ...` | `-isystem /<w>` 版本 | 仅编译参数；**不能裸替换 `/frida`**，否则会误伤 `/re/frida/*` D-Bus 对象路径。NUL 包围的 `/frida/` 是 CModule 头文件加载器前缀，禁止替换 |
+| `-isystem /frida ...` | **保留不动** | 不是纯编译参数：TCC CModule 运行时用它定位内置头文件（stdarg.h/stdbool.h），替换后所有 CModule `#include` 失败。NUL 包围的 `/frida/` 也是 CModule 头文件加载器前缀，禁止替换 |
 
 未动：`frida-ctrl` / `frida-context`（改名曾导致 `ProtocolError`，stock 客户端也含
 `frida-context`）、`re.frida.*` / `/re/frida/*`（wire）、`gum_*`（CModule）、

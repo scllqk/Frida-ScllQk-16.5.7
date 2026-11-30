@@ -200,7 +200,7 @@ TracerPid: 0
 
 `49-patch-misc-strings.py` 在 P6 四条之外又加了六组纯字符串：
 `re.frida.server → re.<socket>.server`、两条 `frida-portal` 错误文案、
-`linjector → 9 字词根`、`-isystem /frida ...` 编译参数。NUL 包围的 `/frida/` 是 CModule 头文件加载器前缀，**保留不动**。
+`linjector → 9 字词根`、`-isystem /frida ...` **保留不动**。NUL 包围的 `/frida/` 是 CModule 头文件加载器前缀，`-isystem /frida` 是 TCC CModule 内置头文件路径，两者都禁止替换。
 全部等长；`/re/frida/*`、`re.frida.*`、`gum_*`、`frida:rpc` 仍保持不动。
 `frida-ctrl` / `frida-context` 仍保留（改名曾导致 `ProtocolError`）。
 

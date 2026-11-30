@@ -174,6 +174,10 @@ if (g_str_has_prefix (name, "/frida/"))
 `include file not found`，Java bridge 初始化失败，spawn/attach 直接不可用。
 **这个串禁止替换**；`49` 已删除该 pattern，CI 会断言它仍存在。
 
+`-isystem /frida -isystem /frida/capstone` 同样是运行时路径：TCC CModule
+用它找内置头文件（`stdarg.h` / `stdbool.h`），替换后 CModule 依然编译失败。
+`49` 已删除该 pattern；`/frida/frida/` 也不再替换。
+
 `32-patch-v2.py` 的 `Gum[A-Z]*` GType 随机化还会命中 CModule 源码里的
 C 类型名（`GumTlsKey` / `GumInvocationContext`）。必须在替换前保护
 `#include <...>` 所在的 JS 字符串/template literal，否则 CModule 编译同样失败。

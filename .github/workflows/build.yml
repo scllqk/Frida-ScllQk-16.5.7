@@ -214,12 +214,11 @@ jobs:
           ls -l out/scllqk-server out/scllqk-agent.so
 
       - name: 'Patch misc strings (P6/A: build paths / assert text / temp dir / portal text)'
-        # A 档零风险杂项：/frida/frida/ 构建路径、frida_context 断言文案、
-        # _frida_worker_runtime.js sourceURL、_on_frida_thread 后半段、
-        # re.frida.server 临时目录、frida-portal 两条错误文案、linjector 源文件名、
-        # -isystem /frida 编译参数。
-        # ⚠️ 不要动 NUL 包围的 /frida/：它是 CModule 头文件加载器前缀，
-        # 改了会让所有 CModule #include 失败、Java bridge 起不来。
+        # A 档杂项：frida_context 断言文案、_frida_worker_runtime.js sourceURL、
+        # _on_frida_thread 后半段、re.frida.server 临时目录、frida-portal 两条
+        # 错误文案、linjector 源文件名。
+        # ⚠️ 不要动 /frida/frida/、NUL 包围的 /frida/、-isystem /frida：
+        # 这些是 TCC CModule 运行时路径/头文件查找前缀，改了 CModule 编译失败。
         # 不碰 re.frida.*（协议）、/re/frida/*（D-Bus 对象路径）、Frida.*（JS API）、
         # frida_<label>_*（Vala 断言名，可能被 GType 按名查找）、gum_*（CModule dlsym）。
         run: |
@@ -229,7 +228,6 @@ jobs:
           python3 - <<'PY'
           import pathlib, sys
           pats = [
-              b"/frida/frida/",
               b"frida_context",
               b"_frida_worker_runtime.js",
               b"_on_frida_thread",
@@ -237,7 +235,6 @@ jobs:
               b"Unload is not allowed with frida-portal",
               b"Session migration is not supported with frida-portal",
               b"linjector",
-              b"-isystem /frida",
           ]
           for f in ("out/scllqk-server", "out/scllqk-agent.so"):
               data = pathlib.Path(f).read_bytes()
@@ -251,7 +248,11 @@ jobs:
               if b"gum/guminterceptor.h" in data and b"\x00/frida/\x00" not in data:
                   print(f"✗ {f} 丢失 CModule 头文件加载器前缀 \\x00/frida/\\x00")
                   sys.exit(1)
-          print("P6/A 旧串归零 OK（CModule /frida/ 前缀保留）")
+              for p in (b"-isystem /frida", b"/frida/frida/"):
+                  if p not in data:
+                      print(f"✗ {f} 丢失 TCC CModule 运行时路径 {p!r}")
+                      sys.exit(1)
+          print("P6/A 旧串归零 OK（CModule /frida/ 前缀 + TCC -isystem 保留）")
           PY
           # 新词至少要在 server 上真实出现（agent 里不一定有 schedule 串）；
           # 用 Python 读 map，避免 shell for 按空格切碎含空格的 portal 文案。

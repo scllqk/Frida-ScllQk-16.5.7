@@ -82,7 +82,7 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 | `38-relabel-internal.py` | `Frida._java/_objc/_swift`、`_loadJava/_loadObjC/_loadSwift`（QuickJS + V8 两套引擎）、`…by frida-gadget` 文案、gadget 线程名 `frida-gadget` | server 4/4/4 + 6，agent 2/2/2 + 3，gadget 线程名 1 |
 | `39-patch-enum-nicks.py` | 枚举 nick 前缀 `FRIDA_`（5+1 字节）/ `GUM_`（3+1 字节）等长替换 | 155→2（保留 `FRIDA_V8_EXTRA_FLAGS`）、946→0 |
 | `41-patch-source-paths.py` | `__FILE__` 断言路径里的 `subprojects/frida-` 等长替换 | server 82 条/98 处，agent 30 条 |
-| `49-patch-misc-strings.py` | P6/A 杂项：构建路径、`frida_context`、sourceURL、`re.frida.server`、`frida-portal` 文案、`linjector`、`/frida` 编译参数 | 全部等长；不碰 `re.frida.*` / `/re/frida/*` / `gum_*` / `frida:rpc` |
+| `49-patch-misc-strings.py` | A 档杂项：`frida_context`、sourceURL、`re.frida.server`、`frida-portal` 文案、`linjector` | 全部等长；**保留** `/frida/frida/`、NUL `/frida/`、`-isystem /frida`（TCC CModule 运行时路径） |
 
 理由与边界：
 

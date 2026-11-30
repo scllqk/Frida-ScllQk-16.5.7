@@ -4,18 +4,20 @@
 这些串不碰任何 wire 协议、GType 查找键或 CModule 符号，纯字符串池内容，
 等长替换后行为不变：
 
-    /frida/frida/              构建机路径（gettext locale 目录），服务器产物里 10 处
+    /frida/frida/              构建机路径（gettext locale 目录），**保留不动**：
+                               TCC CModule 运行时也引用该前缀下的 lib/tcc
     frida_context              断言文案 "frida_context != null"，3 处
     _frida_worker_runtime.js   script sourceURL，2 处
     _on_frida_thread           `frida_<label>_schedule_on_frida_thread` 的后半段，1 处
     re.frida.server            D-Bus 临时目录名（stock 客户端 0 命中），1 处
     frida-portal 错误文案      2 条纯文案，各 2 份（server/agent）
     linjector                  仅 __FILE__ 断言路径里的源文件名，1 处
-    /frida                     编译参数路径（-isystem /frida ...），4 处
 
 ⚠️ 不动 NUL 包围的 `/frida/`：它是 `gum_tcc_cmodule_load_header()` 的
 CModule 头文件查找前缀，不是构建路径。2026-11-30 实测单独替换这一项会让
 所有 CModule `#include` 报 include file not found，Java bridge 起不来。
+⚠️ 不动 `-isystem /frida -isystem /frida/capstone`：TCC CModule 运行时用它
+定位内置头文件（stdarg.h/stdbool.h 等），替换同样会让 CModule 编译失败。
 
 `frida` 这 5 个字母逐字符换成同形词根（全小写），长度与分隔符不变。
 `linjector` 用 9 字词根，保持 9 字节。
@@ -40,7 +42,6 @@ LOWER = string.ascii_lowercase
 
 # (标签, 旧串, 新串模板, 词根长度；{w}=词根，{socket}=identity.roots.socket)
 PATTERNS = [
-    ("build-path", "/frida/frida/", "/{w}/{w}/", 5),
     ("context-assert", "frida_context", "{w}_context", 5),
     ("worker-runtime", "_frida_worker_runtime.js", "_{w}_worker_runtime.js", 5),
     ("schedule-thread", "_on_frida_thread", "_on_{w}_thread", 5),
@@ -53,10 +54,10 @@ PATTERNS = [
      "Session migration is not supported with {w}-portal", 5),
     # A 档：__FILE__ 路径里的源文件名；只改 9 字节标识符。
     ("linjector-file", "linjector", "{w}", 9),
-    # A 档：编译参数里的 /frida 路径。不能裸替换 /frida —— 会误伤
-    # /re/frida/* D-Bus 对象路径；只改这条确切构建串。
-    ("build-compiler", "-isystem /frida -isystem /frida/capstone",
-     "-isystem /{w} -isystem /{w}/capstone", 5),
+    # ❌ 不要再加 "-isystem /frida -isystem /frida/capstone"：
+    # 这不是纯构建参数，TCC CModule 运行时用它定位内置头文件
+    # （stdarg.h/stdbool.h 等）。2026-11-30 实测：替换成随机路径后，
+    # 所有 CModule #include 报 include file not found，Java bridge 起不来。
     # ❌ 不要再加 "\x00/frida/\x00"：这不是纯构建路径，而是
     # gum_tcc_cmodule_load_header() 的 CModule 头文件查找前缀
     # （gumcmodule.c: if (g_str_has_prefix (name, "/frida/")) name += 7）。
