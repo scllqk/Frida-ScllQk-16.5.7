@@ -64,6 +64,14 @@ python3 ../scripts/31-patch-strings.py --identity "$IDENTITY_ABS" scllqk-server 
 
 echo "==> 3. patch_v2 (JS 模块 ID + 带点 Frida.* 类型名随机化)"
 python3 ../scripts/32-patch-v2.py --identity "$IDENTITY_ABS" scllqk-server scllqk-agent.so scllqk-gadget.so
+python3 - <<'PY'
+from pathlib import Path
+for f in ("scllqk-server", "scllqk-agent.so"):
+    b = Path(f).read_bytes()
+    if b"#include <gum/guminterceptor.h>" in b and b"GumInvocationContext" not in b:
+        raise SystemExit(f"✗ {f}: CModule C 源码里的 GumInvocationContext 被 32 误改")
+print("CModule C 源码标识符保留 OK")
+PY
 
 echo "==> 4. quark + pool + /frida- socket"
 python3 ../scripts/33-patch-quark-pool.py --identity "$IDENTITY_ABS" scllqk-server scllqk-agent.so scllqk-gadget.so

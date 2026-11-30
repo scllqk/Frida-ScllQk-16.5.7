@@ -218,6 +218,8 @@ jobs:
         # _frida_worker_runtime.js sourceURL、_on_frida_thread 后半段、
         # re.frida.server 临时目录、frida-portal 两条错误文案、linjector 源文件名、
         # -isystem /frida 编译参数。
+        # ⚠️ 不要动 NUL 包围的 /frida/：它是 CModule 头文件加载器前缀，
+        # 改了会让所有 CModule #include 失败、Java bridge 起不来。
         # 不碰 re.frida.*（协议）、/re/frida/*（D-Bus 对象路径）、Frida.*（JS API）、
         # frida_<label>_*（Vala 断言名，可能被 GType 按名查找）、gum_*（CModule dlsym）。
         run: |
@@ -236,7 +238,6 @@ jobs:
               b"Session migration is not supported with frida-portal",
               b"linjector",
               b"-isystem /frida",
-              b"\x00/frida/\x00",
           ]
           for f in ("out/scllqk-server", "out/scllqk-agent.so"):
               data = pathlib.Path(f).read_bytes()
@@ -245,7 +246,12 @@ jobs:
                   if n:
                       print(f"✗ {f} 残留 {p!r} x{n}")
                       sys.exit(1)
-          print("P6/A 旧串归零 OK")
+              # CModule 头文件加载器靠 NUL 包围的 /frida/ 前缀工作，
+              # 这个串不是构建路径，必须保留（49 已禁止替换）。
+              if b"gum/guminterceptor.h" in data and b"\x00/frida/\x00" not in data:
+                  print(f"✗ {f} 丢失 CModule 头文件加载器前缀 \\x00/frida/\\x00")
+                  sys.exit(1)
+          print("P6/A 旧串归零 OK（CModule /frida/ 前缀保留）")
           PY
           # 新词至少要在 server 上真实出现（agent 里不一定有 schedule 串）；
           # 用 Python 读 map，避免 shell for 按空格切碎含空格的 portal 文案。

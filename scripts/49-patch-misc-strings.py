@@ -13,6 +13,10 @@
     linjector                  仅 __FILE__ 断言路径里的源文件名，1 处
     /frida                     编译参数路径（-isystem /frida ...），4 处
 
+⚠️ 不动 NUL 包围的 `/frida/`：它是 `gum_tcc_cmodule_load_header()` 的
+CModule 头文件查找前缀，不是构建路径。2026-11-30 实测单独替换这一项会让
+所有 CModule `#include` 报 include file not found，Java bridge 起不来。
+
 `frida` 这 5 个字母逐字符换成同形词根（全小写），长度与分隔符不变。
 `linjector` 用 9 字词根，保持 9 字节。
 不动的：`re.frida.*`（协议）、`/re/frida/*`（D-Bus 对象路径）、`Frida.*`（JS API）、
@@ -50,10 +54,15 @@ PATTERNS = [
     # A 档：__FILE__ 路径里的源文件名；只改 9 字节标识符。
     ("linjector-file", "linjector", "{w}", 9),
     # A 档：编译参数里的 /frida 路径。不能裸替换 /frida —— 会误伤
-    # /re/frida/* D-Bus 对象路径；只改两条确切构建串。
+    # /re/frida/* D-Bus 对象路径；只改这条确切构建串。
     ("build-compiler", "-isystem /frida -isystem /frida/capstone",
      "-isystem /{w} -isystem /{w}/capstone", 5),
-    ("build-standalone", "\x00/frida/\x00", "\x00/{w}/\x00", 5),
+    # ❌ 不要再加 "\x00/frida/\x00"：这不是纯构建路径，而是
+    # gum_tcc_cmodule_load_header() 的 CModule 头文件查找前缀
+    # （gumcmodule.c: if (g_str_has_prefix (name, "/frida/")) name += 7）。
+    # 2026-11-30 实测：单独替换这一项，CModule 的
+    # `#include <gum/gumdefs.h>` 全部报 include file not found，
+    # Java bridge 初始化失败，spawn/attach 直接不可用。
 ]
 
 
