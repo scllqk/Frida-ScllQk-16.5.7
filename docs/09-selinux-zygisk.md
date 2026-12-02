@@ -110,6 +110,10 @@ KernelSU / BakaSU / SukiSU 的 root 域实际叫 `ksu`；Magisk / APatch 才是 
 
 ### 4.2 B 补丁：policy 读不到时不再致命（`scripts/16-selinux-fallback.py`）
 
+> **2026-12-02 更新**：本构建链已不再调用 `16`。保留本节作为历史方案与真机反证：
+> 它跳过打标后 memfd 实际停在 `u:object_r:tmpfs:s0`，Enforcing 下 agent 加载失败。
+> 现在由 `10` 的随机字面量负责打标，`17` 只负责不读/不写 policy。
+
 | 改动点 | 内容 |
 |---|---|
 | `lib/selinux/patch.c` | 新增 `frida_selinux_policy_patched` 状态位；导出 `frida_selinux_memfd_context()` / `frida_selinux_file_context()`，策略没打成功时返回 NULL |
@@ -137,18 +141,18 @@ B 补丁只处理"读不到 policy"的失败分支；policy **可读**时 frida 
 |---|---|
 | 不再 `g_file_get_contents ("/sys/fs/selinux/policy")` | 没有 policy 读取行为 |
 | 不再 `frida_save_policy ("/sys/fs/selinux/load")` | 没有写回 → 无 netlink 位丢失 |
-| `frida_selinux_policy_patched` 置 TRUE | context 函数继续返回 `<label>_<mfdtype>` / `<label>_file`，`setfilecon` 照常执行 |
-| memfd 打标为 `<label>_<mfdtype>` | 由 37 模块的 `allow ksu <label>_<mfdtype> file {... map}` 授权，**不能跳过打标** |
+| 不再有状态位/context helper（`16` 退出构建链） | `setfilecon` 直接用 `10` 写入的随机字面量 `u:object_r:<label>_<mfdtype>:s0` |
+| memfd 仍打标为 `<label>_<mfdtype>` | 由 37 模块的 `allow ksu <label>_<mfdtype> file {... map}` 授权，**不能跳过打标** |
 
 **真机反证（2026-12-02，8T / Android 14 / Enforcing）**：早期版本把状态位留 FALSE，
 memfd 实际标签是 `u:object_r:tmpfs:s0`（`stat -L /proc/<pid>/fd/N`），
 `dlopen failed: couldn't map "/memfd:xxx" segment 2: Permission denied`；
-Permissive 下同一构建枚举正常。所以这里必须置 TRUE 保留打标。
+Permissive 下同一构建枚举正常。所以必须保留 `10` 写入的打标字面量，`17` 只跳过读写。
 
-**配对要求**：未装同版 `frida_sepolicy-<label>.zip` 时，`setfilecon` 会失败并走 16 的
-降级分支（该分支本轮未再验证）。集成顺序固定为 `10 → 38 → 45(gadget) → 16 → 17 → 15`，
-`17` 必须在 `16` 之后（状态位由 16 声明）。workflow 和 `47` 第二次构建都已接入，
-并有 `--check` 断言。
+**配对要求**：未装同版 `frida_sepolicy-<label>.zip` 时，`setfilecon` 直接因未知类型失败，
+agent 加载失败；没有降级兜底。集成顺序固定为 `10 → 38 → 45(gadget) → 17 → 15`，
+`17` 必须在 `10` 之后（`10` 负责写随机 label 字面量）。workflow 和 `47` 第二次构建
+都已接入，并有 `--check` 断言。
 
 ## 五、2026-11-12 终态：三处修正缺一不可
 

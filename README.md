@@ -15,12 +15,12 @@ Release 发布 server / gadget 两件套 + 一个 KSU 补丁模块（agent 只�
 
 ```
 第一次构建（server / agent / gadget 基础版）：
-00-fetch-source → 10-source-mod → 38-relabel-internal → 16-selinux-fallback
-              → 17-skip-selinux-write → 15-rename-meson-refs → 20-build
+00-fetch-source → 10-source-mod → 38-relabel-internal → 17-skip-selinux-write
+              → 15-rename-meson-refs → 20-build
               → 30-postbuild(31/32/33/34/34b/35/36/39/41/49)
 
 第二次构建（只出 gadget 强化版，47-build-gadget-extra.sh）：
-重铺源码 → 10 → 38 → 45(B1-B3/D1) → 16 → 17 → 15 → 20-build → 34/34b
+重铺源码 → 10 → 38 → 45(B1-B3/D1) → 17 → 15 → 20-build → 34/34b
               → 30-postbuild → 39 → 41 → 46(gtypes) → dist/scllqk-gadget.so
 
 37-gen-sepolicy → Release（server + gadget + zip）
@@ -48,9 +48,11 @@ ID=$(gh api repos/scllqk/Frida-ScllQk-16.5.7/releases/tags/$TAG \
 gh api -H "Accept: application/octet-stream" \
   repos/scllqk/Frida-ScllQk-16.5.7/releases/assets/$ID > scllqk-server
 
-# 部署 + 验收
-adb push scllqk-server /data/local/tmp/scllqk-server
-adb shell "su -c 'chmod 755 /data/local/tmp/scllqk-server; cd /data/local/tmp && nohup ./scllqk-server -l 0.0.0.0:33333 >/dev/null 2>&1 &'"
+# 部署 + 验收：文件名用本次 identity 的随机词根，不用固定名
+NAME=$(python3 -c 'import json;print(json.load(open("build-identity.json"))["roots"]["helper"])')
+adb push scllqk-server /data/local/tmp/$NAME
+adb shell "su -c 'chmod 755 /data/local/tmp/$NAME'"
+adb shell "su -c 'nohup /data/local/tmp/$NAME -l 0.0.0.0:33333 >/dev/null 2>&1 &'"
 adb forward tcp:33333 tcp:33333
 python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 ```
@@ -102,10 +104,12 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 「给 memfd 打 `*_memfd` 标签」必然失败，表现为 `agent connection closed unexpectedly`。
 （当前版本已把固定 `_memfd` 后缀改成每版随机的 `<mfdtype>`，见 `36`/`37`。）
 
-两处根因修复：
+三处根因修复（第 1 项已随 2026-12-02 的改动退出构建链，保留脚本仅供对照）：
 
-1. `scripts/16-selinux-fallback.py`（改源码）：policy 读不到时跳过 `setfilecon`，
-   失败时打印真实原因；memfd 落到自身域（`u:r:ksu:s0`），顺带**少一个 `<label>_<mfdtype>` 指纹**；
+1. `scripts/16-selinux-fallback.py`（历史方案，不再调用）：policy 读不到时跳过 `setfilecon`，
+   失败时打印真实原因；memfd 落到自身域（`u:r:ksu:s0`）。真机证明此路径不可用
+   （memfd 实际停在 `u:object_r:tmpfs:s0`，Enforcing 下 agent dlopen 失败），已改由
+   第 3 项 + `10` 的随机字面量打标；
 2. `scripts/37-gen-sepolicy.py`（生成 KSU 模块）：`su` + `ksu` 双域、补
    `allow <dom> <dom> file {…}` 与 `process execmem`，并自带 `post-fs-data.sh` 自 apply
    （该版 KSU 开机只应用 `type`，不应用 `allow`）。
@@ -113,12 +117,12 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
    allow，frida 根本不需要读 `/sys/fs/selinux/policy` 再写回 `/sys/fs/selinux/load`。
    现在 `frida_selinux_patch_policy()` 开头直接返回 —— 既不再产生 policy 写回带来的
    `NETLINK_ROUTE`/`NETLINK_GETNEIGH` 位丢失（文章第 02 检测面），也少一个 SELinux
-   写内核的行为痕迹。**状态位仍置 TRUE**，让 memfd 照常用
-   `<label>_<mfdtype>` 打标（类型与 allow 由 zip 提供）；2026-12-02 真机实测：
-   该位为 FALSE 时 memfd 停在 `u:object_r:tmpfs:s0`，Enforcing 下 agent `dlopen`
-   报 `segment 2: Permission denied`，Permissive 下则正常。
+   写内核的行为痕迹。memfd 打标继续用 `10-source-mod.py` 写入的随机字面量
+   `u:object_r:<label>_<mfdtype>:s0`——**不能跳过打标**：2026-12-02 真机实测，
+   memfd 停在 `u:object_r:tmpfs:s0` 时 Enforcing 下 agent `dlopen` 报
+   `segment 2: Permission denied`，Permissive 下则正常。
    **因此 server/gadget 必须与同版 `frida_sepolicy-<label>.zip` 配对使用**；
-   未装该模块时 setfilecon 失败，由 16 的降级分支跳过（该路径未再验证）。
+   本构建链不再调用 `16` 的 helper/降级分支，未装该模块时 setfilecon 直接失败。
 
 规则文件对 frida 版本不敏感：真正生效的是 4 条纯域级 `allow`，任何 16.x server 配任何一版 zip 都能跑。
 

@@ -79,10 +79,6 @@ jobs:
         # 公开全局（Frida/Java/ObjC/Swift）与 wire 协议（re.frida.*、frida:rpc）不动。
         run: python3 scripts/38-relabel-internal.py src/frida-mod --identity build-identity.json
 
-      - name: SELinux fallback patch (B)
-        # policy 读不到时跳过 memfd 打标，不再静默断链（见 docs/09）
-        run: python3 scripts/16-selinux-fallback.py src/frida-mod --identity build-identity.json
-
       - name: Skip SELinux policy read/write (netlink side-effect)
         # 类型与 allow 由同版 37 模块预置；frida 不再读 policy、不回写内核策略，
         # 从根上消除 policy 写回导致的 NETLINK_ROUTE/GETNEIGH 位丢失。
@@ -366,7 +362,8 @@ jobs:
             - **不再发布 `scllqk-agent.so`**：它没有独立入口，只能被 server 通过
               `--asset-root` / `agent-path` 加载；需要做 A/B 时从本次 workflow
               artifact 里取（保留 1 天）
-            - 部署：`adb push scllqk-server /data/local/tmp/syshelperd && chmod 755 && nohup ... -l 0.0.0.0:33333 &`
+            - 部署：文件名用 `build-identity.json` 的 `roots.helper` 随机词根，
+              不用 `syshelperd` 之类的固定名；`adb push scllqk-server /data/local/tmp/<NAME> && chmod 755 && nohup /data/local/tmp/<NAME> -l 0.0.0.0:33333 &`
             - 客户端版本必须匹配 16.5.7
             - 验收：`scripts/40-verify-real-device.py`
             - `build-identity.json`：本版身份词根与 seed（留档，便于复现/审计）

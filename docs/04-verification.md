@@ -8,7 +8,7 @@
    （gdbus 用词边界 `\bgdbus\b` —— 符号残留可接受）
 2. **替换特征必须在**：`<label>_<mfdtype>` / re.<socket>.server / Scllqk/ / wrkr- / 33333。
    `30` 保留 `SELINUX_LABEL_REMOVED=1` 的反验证模式供临时 A/B，但当前构建不设置该变量：
-   `17` 虽然不再读写 policy，仍把状态位置 TRUE 以保留 memfd 打标，label 必须在产物里。
+   `17` 只跳过 policy 读写，memfd 打标仍用 `10` 写入的随机字面量，label 必须在产物里。
 3. **ELF 结构**（NDK llvm-readelf）：
    - agent.so：SONAME=`libscllqk-agent-raw.so`、dynsym 含 `scllqk_agent_main` + `JNI_OnLoad`
    - server：DYN PIE、NEEDED 仅 libm/liblog/libdl/libc

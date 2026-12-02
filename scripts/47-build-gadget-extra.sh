@@ -34,8 +34,7 @@ python3 scripts/38-relabel-internal.py src/frida-mod --identity "$IDENTITY"
 echo "==> [3/9] gadget 专属行为层（45：B1-B3 + D1）"
 python3 scripts/45-gadget-extra-source.py src/frida-mod
 
-echo "==> [4/9] SELinux 降级 + 跳过 policy 读写 + meson 引用"
-python3 scripts/16-selinux-fallback.py src/frida-mod --identity "$IDENTITY"
+echo "==> [4/9] 跳过 policy 读写 + meson 引用"
 python3 scripts/17-skip-selinux-write.py src/frida-mod
 python3 scripts/17-skip-selinux-write.py src/frida-mod --check
 python3 scripts/15-rename-meson-refs.py src/frida-mod

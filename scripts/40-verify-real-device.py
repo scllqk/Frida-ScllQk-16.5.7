@@ -4,9 +4,10 @@
 用法:
     python3 scripts/40-verify-real-device.py [HOST:PORT] [PACKAGE]
     默认 HOST:PORT=127.0.0.1:33333  PACKAGE=com.android.settings
-    需要先: adb push out/scllqk-server /data/local/tmp/syshelperd
-            adb shell 'su -c "chmod 755 /data/local/tmp/syshelperd"'
-            adb shell 'su -c "nohup /data/local/tmp/syshelperd -l 0.0.0.0:33333 &"'
+    需要先: NAME=$(python3 -c 'import json;print(json.load(open("build-identity.json"))["roots"]["helper"])')
+            adb push out/scllqk-server /data/local/tmp/$NAME
+            adb shell "su -c 'chmod 755 /data/local/tmp/$NAME'"
+            adb shell "su -c 'nohup /data/local/tmp/$NAME -l 0.0.0.0:33333 &'"
             adb forward tcp:33333 tcp:33333
     客户端: conda env frida1657（版本必须 = 16.5.7）
 
