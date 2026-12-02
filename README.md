@@ -113,10 +113,12 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
    allow，frida 根本不需要读 `/sys/fs/selinux/policy` 再写回 `/sys/fs/selinux/load`。
    现在 `frida_selinux_patch_policy()` 开头直接返回 —— 既不再产生 policy 写回带来的
    `NETLINK_ROUTE`/`NETLINK_GETNEIGH` 位丢失（文章第 02 检测面），也少一个 SELinux
-   写内核的行为痕迹。`frida_selinux_policy_patched` 保持 FALSE，memfd 不经 setfilecon
-   落到自身域，由 37 模块的 `allow su su file` / `allow ksu ksu file` / `process execmem`
-   覆盖。**因此 server/gadget 必须与同版 `frida_sepolicy-<label>.zip` 配对使用**；
-   未装该模块时 agent 会按降级路径失败（不是二进制回归）。
+   写内核的行为痕迹。**状态位仍置 TRUE**，让 memfd 照常用
+   `<label>_<mfdtype>` 打标（类型与 allow 由 zip 提供）；2026-12-02 真机实测：
+   该位为 FALSE 时 memfd 停在 `u:object_r:tmpfs:s0`，Enforcing 下 agent `dlopen`
+   报 `segment 2: Permission denied`，Permissive 下则正常。
+   **因此 server/gadget 必须与同版 `frida_sepolicy-<label>.zip` 配对使用**；
+   未装该模块时 setfilecon 失败，由 16 的降级分支跳过（该路径未再验证）。
 
 规则文件对 frida 版本不敏感：真正生效的是 4 条纯域级 `allow`，任何 16.x server 配任何一版 zip 都能跑。
 

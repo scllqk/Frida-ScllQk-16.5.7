@@ -6,10 +6,9 @@
    gmain / js-loop / main-loop / pool- / gum-%d / frida:rpc / Frida/ /
    frida-error-quark / gum-error-quark / linjector- / 27042 / 27052
    （gdbus 用词边界 `\bgdbus\b` —— 符号残留可接受）
-2. **替换特征必须在**：re.<socket>.server / Scllqk/ / wrkr- / 33333；
-   `<label>_<mfdtype>` 仅在未启用 `17-skip-selinux-write` 时必须存在——启用 17 后
-   frida 不再读/写 policy，该字面量被编译器消除，`30` 以 `SELINUX_LABEL_REMOVED=1`
-   改做反向断言（label 必须不在产物里）。CI 的两条构建路径都已设置该环境变量。
+2. **替换特征必须在**：`<label>_<mfdtype>` / re.<socket>.server / Scllqk/ / wrkr- / 33333。
+   `30` 保留 `SELINUX_LABEL_REMOVED=1` 的反验证模式供临时 A/B，但当前构建不设置该变量：
+   `17` 虽然不再读写 policy，仍把状态位置 TRUE 以保留 memfd 打标，label 必须在产物里。
 3. **ELF 结构**（NDK llvm-readelf）：
    - agent.so：SONAME=`libscllqk-agent-raw.so`、dynsym 含 `scllqk_agent_main` + `JNI_OnLoad`
    - server：DYN PIE、NEEDED 仅 libm/liblog/libdl/libc

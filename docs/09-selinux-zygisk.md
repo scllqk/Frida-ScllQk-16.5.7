@@ -137,12 +137,17 @@ B 补丁只处理"读不到 policy"的失败分支；policy **可读**时 frida 
 |---|---|
 | 不再 `g_file_get_contents ("/sys/fs/selinux/policy")` | 没有 policy 读取行为 |
 | 不再 `frida_save_policy ("/sys/fs/selinux/load")` | 没有写回 → 无 netlink 位丢失 |
-| `frida_selinux_policy_patched` 恒为 FALSE | `frida_selinux_{memfd,file}_context()` 返回 NULL，走 B 补丁的跳过打标分支 |
-| memfd 继承自身域 `u:r:ksu:s0` | 由 37 模块 `allow ksu ksu file` + `process execmem` 覆盖 |
+| `frida_selinux_policy_patched` 置 TRUE | context 函数继续返回 `<label>_<mfdtype>` / `<label>_file`，`setfilecon` 照常执行 |
+| memfd 打标为 `<label>_<mfdtype>` | 由 37 模块的 `allow ksu <label>_<mfdtype> file {... map}` 授权，**不能跳过打标** |
 
-**配对要求**：未装同版 `frida_sepolicy-<label>.zip` 时，agent 打标路径会按降级逻辑
-失败；这是预期，不是回归。集成顺序固定为 `10 → 38 → 45(gadget) → 16 → 17 → 15`，
-`17` 必须在 `16` 之后（保留 `16` 的全部锚点）。workflow 和 `47` 第二次构建都已接入，
+**真机反证（2026-12-02，8T / Android 14 / Enforcing）**：早期版本把状态位留 FALSE，
+memfd 实际标签是 `u:object_r:tmpfs:s0`（`stat -L /proc/<pid>/fd/N`），
+`dlopen failed: couldn't map "/memfd:xxx" segment 2: Permission denied`；
+Permissive 下同一构建枚举正常。所以这里必须置 TRUE 保留打标。
+
+**配对要求**：未装同版 `frida_sepolicy-<label>.zip` 时，`setfilecon` 会失败并走 16 的
+降级分支（该分支本轮未再验证）。集成顺序固定为 `10 → 38 → 45(gadget) → 16 → 17 → 15`，
+`17` 必须在 `16` 之后（状态位由 16 声明）。workflow 和 `47` 第二次构建都已接入，
 并有 `--check` 断言。
 
 ## 五、2026-11-12 终态：三处修正缺一不可

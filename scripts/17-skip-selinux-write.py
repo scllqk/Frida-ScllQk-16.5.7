@@ -15,13 +15,18 @@
 
   * 不读 `/sys/fs/selinux/policy`
   * 不写 `/sys/fs/selinux/load`
-  * `frida_selinux_policy_patched` 保持 FALSE（见 16-selinux-fallback），
-    memfd 打标被跳过，落到进程自身域；37 模块里的
-    `allow su su file ...` / `allow ksu ksu file ...` / `process execmem` 覆盖该路径
+  * `frida_selinux_policy_patched` 置为 TRUE（名字历史遗留，实际含义是
+  *   "打标所需类型可用"），让 16 导出的 frida_selinux_{memfd,file}_context()
+  *   返回 <label>_<mfdtype> / <label>_file，setfilecon 照常执行。
+  *   类型与 allow 由 37 模块的 sepolicy.rule 预置。
+  *
+  * ⚠️ 不能让状态位保持 FALSE：那样 memfd 会停在 u:object_r:tmpfs:s0，
+  *    ksu 域没有 map/execute 权限，agent 加载报
+  *    dlopen failed: couldn't map "/memfd:xxx" segment 2: Permission denied
+  *    （2026-12-02 真机实测，Permissive 下同一构建枚举正常）。
 
 依赖：必须与同版 `frida_sepolicy-<label>.zip` 配对使用（类型名来自同一份
-build-identity.json）。未装该模块的机器 agent 会回落到自身域且没有对应 allow，
-不要发布不带 zip 的产物。
+build-identity.json）。未装该模块时 setfilecon 会失败，由 16 的降级分支跳过。
 
 用法：
   python3 scripts/17-skip-selinux-write.py src/frida-mod
@@ -45,7 +50,10 @@ NEW = """void
 frida_selinux_patch_policy (void)
 {
   /* 类型与 allow 由同版 KSU sepolicy 模块预置；不读 policy、不回写内核策略，
-   * 避免 policy 写回带来的 netlink 状态副作用。 */
+   * 避免 policy 写回带来的 netlink 状态副作用。状态位置 TRUE 是为了让 16
+   * 的 context 函数继续返回 <label>_<mfdtype> 完成 memfd 打标——实测该位
+   * 为 FALSE 时 memfd 停在 tmpfs，Enforcing 下 agent dlopen 失败。 */
+  frida_selinux_policy_patched = TRUE;
   return;
 
   const gchar * system_policy = "/sys/fs/selinux/policy";

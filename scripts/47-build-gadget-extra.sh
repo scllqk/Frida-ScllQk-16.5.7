@@ -53,7 +53,7 @@ fi
 make -C src/frida-mod/build -j"$(nproc)"
 
 echo "==> [7/9] 补刀链（30）+ 名字层 P2/P3（39/41）"
-SELINUX_LABEL_REMOVED=1 bash scripts/30-postbuild-patch.sh --identity "$IDENTITY"
+bash scripts/30-postbuild-patch.sh --identity "$IDENTITY"
 python3 scripts/39-patch-enum-nicks.py out/scllqk-gadget.so --identity "$IDENTITY"
 python3 scripts/41-patch-source-paths.py out/scllqk-gadget.so --identity "$IDENTITY"
 
