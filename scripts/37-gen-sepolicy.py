@@ -13,6 +13,10 @@ agent memfd 打标失败（内核日志 `Context u:object_r:<root>_<mfdtype>:s0 
 解法：让 frida 完全不需要改内核策略 —— 由本模块在开机时把这几个类型和 allow
 规则加进去，frida 的 setfilecon 就能成功。
 
+另外，`17-skip-selinux-write.py` 让 frida 连 policy patch 都不再执行，官方 patch.c
+里那组通用规则（$self fd use / unix_stream_socket / process sigchld、shell_data_file、
+zygote_exec）也要由本模块补齐，否则 agent 回连通道会被 SELinux 掐断。
+
 身份耦合（重要）
 ----------------
 类型名带构建身份的词根（identity.json 的 roots.label），每版构建都不同。
@@ -108,6 +112,23 @@ allow ksu {label}_{mfdtype} file {{ open read write getattr execute map }}
 allow su su file {{ open read write getattr execute map }}
 allow ksu ksu file {{ open read write getattr execute map }}
 
+# ---- Frida 原本由 policy patch 注入的通用规则（17 不再读写 policy，必须在这里补齐）----
+# 官方 patch.c 的 13 条规则里只有 3 条是 frida 自定义类型，剩下这些是 $self / 系统类型
+# 的通用 allow。KSU 域没有这些规则时 agent helper 无法 use fd / 走 unix socket 回连，
+# 客户端只看到 "agent connection closed unexpectedly"，server stderr 是空的。
+allow su su process sigchld
+allow ksu ksu process sigchld
+allow su su fd use
+allow ksu ksu fd use
+allow su su unix_stream_socket {{ connectto read write getattr getopt }}
+allow ksu ksu unix_stream_socket {{ connectto read write getattr getopt }}
+allow su su tcp_socket {{ read write getattr getopt }}
+allow ksu ksu tcp_socket {{ read write getattr getopt }}
+allow su shell_data_file dir search
+allow ksu shell_data_file dir search
+allow su zygote_exec file execute
+allow ksu zygote_exec file execute
+
 # ---- 可执行内存映射 ----
 allow su su process execmem
 allow ksu ksu process execmem
@@ -160,7 +181,15 @@ def main() -> int:
                   f"allow su {label}_{mfdtype} file",
                   f"allow ksu {label}_{mfdtype} file",
                   "allow su su process execmem",
-                  "allow ksu ksu process execmem"):
+                  "allow ksu ksu process execmem",
+                  "allow su su fd use",
+                  "allow ksu ksu fd use",
+                  "allow su su unix_stream_socket { connectto read write getattr getopt }",
+                  "allow ksu ksu unix_stream_socket { connectto read write getattr getopt }",
+                  "allow su su process sigchld",
+                  "allow ksu ksu process sigchld",
+                  "allow su shell_data_file dir search",
+                  "allow ksu zygote_exec file execute"):
         if token not in rule:
             raise SystemExit(f"✗ 生成的规则缺少: {token}")
 

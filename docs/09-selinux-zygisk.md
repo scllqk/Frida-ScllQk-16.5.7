@@ -141,6 +141,7 @@ B 补丁只处理"读不到 policy"的失败分支；policy **可读**时 frida 
 |---|---|
 | 不再 `g_file_get_contents ("/sys/fs/selinux/policy")` | 没有 policy 读取行为 |
 | 不再 `frida_save_policy ("/sys/fs/selinux/load")` | 没有写回 → 无 netlink 位丢失 |
+| `17` 跳过整个 policy patch，官方那组通用规则也没了 | `37` 补上 `$self fd use` / `unix_stream_socket` / `process sigchld` / `shell_data_file` / `zygote_exec`，否则 agent 回连失败 |
 | 不再有状态位/context helper（`16` 退出构建链） | `setfilecon` 直接用 `10` 写入的随机字面量 `u:object_r:<label>_<mfdtype>:s0` |
 | memfd 仍打标为 `<label>_<mfdtype>` | 由 37 模块的 `allow ksu <label>_<mfdtype> file {... map}` 授权，**不能跳过打标** |
 

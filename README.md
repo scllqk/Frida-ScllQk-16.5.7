@@ -112,7 +112,10 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
    第 3 项 + `10` 的随机字面量打标；
 2. `scripts/37-gen-sepolicy.py`（生成 KSU 模块）：`su` + `ksu` 双域、补
    `allow <dom> <dom> file {…}` 与 `process execmem`，并自带 `post-fs-data.sh` 自 apply
-   （该版 KSU 开机只应用 `type`，不应用 `allow`）。
+   （该版 KSU 开机只应用 `type`，不应用 `allow`）。2026-12-02 起还补齐了 Frida 原本
+   policy patch 注入的通用规则（`$self fd use` / `unix_stream_socket` / `process sigchld`
+   / `shell_data_file` / `zygote_exec`）——`17` 完全跳过 policy patch 后，这些规则没人加，
+   agent 回连会被 SELinux 掐断。
 3. `scripts/17-skip-selinux-write.py`（新增，根因层）：既然 37 模块已预置全部类型与
    allow，frida 根本不需要读 `/sys/fs/selinux/policy` 再写回 `/sys/fs/selinux/load`。
    现在 `frida_selinux_patch_policy()` 开头直接返回 —— 既不再产生 policy 写回带来的
