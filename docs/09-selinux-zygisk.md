@@ -123,6 +123,28 @@ KernelSU / BakaSU / SukiSU 的 root 域实际叫 `ksu`；Magisk / APatch 才是 
 继续跑；同时失败路径会留下可诊断的痕迹，不再只有一句
 `Agent connection closed unexpectedly`。
 
+### 4.3 根因层：不读也不写 policy（`scripts/17-skip-selinux-write.py`）
+
+B 补丁只处理"读不到 policy"的失败分支；policy **可读**时 frida 仍会走完整的
+"读 `/sys/fs/selinux/policy` → 内存改规则 → 写回 `/sys/fs/selinux/load`"路径。
+高版本 Android 上这次写回会让 `NETLINK_ROUTE` / `NETLINK_GETNEIGH` 的位在恢复时
+丢失（文章第 02 检测面），且这是独立的行为层痕迹，改名挡不住。
+
+既然 37 模块已在开机阶段预置全部类型与 allow，frida 无需再改策略。`17` 在
+`frida_selinux_patch_policy()` 开头直接 `return`：
+
+| 变化 | 结果 |
+|---|---|
+| 不再 `g_file_get_contents ("/sys/fs/selinux/policy")` | 没有 policy 读取行为 |
+| 不再 `frida_save_policy ("/sys/fs/selinux/load")` | 没有写回 → 无 netlink 位丢失 |
+| `frida_selinux_policy_patched` 恒为 FALSE | `frida_selinux_{memfd,file}_context()` 返回 NULL，走 B 补丁的跳过打标分支 |
+| memfd 继承自身域 `u:r:ksu:s0` | 由 37 模块 `allow ksu ksu file` + `process execmem` 覆盖 |
+
+**配对要求**：未装同版 `frida_sepolicy-<label>.zip` 时，agent 打标路径会按降级逻辑
+失败；这是预期，不是回归。集成顺序固定为 `10 → 38 → 45(gadget) → 16 → 17 → 15`，
+`17` 必须在 `16` 之后（保留 `16` 的全部锚点）。workflow 和 `47` 第二次构建都已接入，
+并有 `--check` 断言。
+
 ## 五、2026-11-12 终态：三处修正缺一不可
 
 在 8T（KB2003 / Android 14 / BakaSU v4.2.0-rc3）上逐项验收后确认，只有三条同时到位才可用：

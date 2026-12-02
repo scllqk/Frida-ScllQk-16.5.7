@@ -41,7 +41,7 @@ on:
       drop_hooks:
         description: 'libart hook 安装器删除项（34b，逗号分隔；none/空=不删）'
         required: false
-        default: 'jdwp'
+        default: 'jdwp,interp,oat,pretty,gc,jdwpsym'
         # 用 string 而不是 choice：choice 每次加一项都要改 workflow 枚举，
         # 且无法预知组合顺序；未知项由 34b 自己报错（fail loud）。
         type: string
@@ -83,6 +83,13 @@ jobs:
         # policy 读不到时跳过 memfd 打标，不再静默断链（见 docs/09）
         run: python3 scripts/16-selinux-fallback.py src/frida-mod --identity build-identity.json
 
+      - name: Skip SELinux policy read/write (netlink side-effect)
+        # 类型与 allow 由同版 37 模块预置；frida 不再读 policy、不回写内核策略，
+        # 从根上消除 policy 写回导致的 NETLINK_ROUTE/GETNEIGH 位丢失。
+        run: |
+          python3 scripts/17-skip-selinux-write.py src/frida-mod
+          python3 scripts/17-skip-selinux-write.py src/frida-mod --check
+
       - name: Rename meson refs
         run: python3 scripts/15-rename-meson-refs.py src/frida-mod
 
@@ -117,7 +124,7 @@ jobs:
           # 删 runtime 中间产物强制重编 —— node_modules 不是 ninja 依赖
           python3 scripts/34-patch-java-bridge.py src/frida-mod --identity build-identity.json
           # 34b 删 libart hook 安装器（行为层减面），逐项可开关
-          ITEMS="${{ inputs.drop_hooks || 'jdwp' }}"
+          ITEMS="${{ inputs.drop_hooks || 'jdwp,interp,oat,pretty,gc,jdwpsym' }}"
           if [ "$ITEMS" != "none" ]; then
             python3 scripts/34b-drop-libart-hooks.py src/frida-mod --items "$ITEMS"
           else
@@ -314,7 +321,7 @@ jobs:
         # 以及 46 的 GType/log-domain 等长改名。server/agent 已在上一阶段收进
         # dist/，这里重编出来的 server/agent 一律丢弃。
         env:
-          DROP_HOOKS: ${{ inputs.drop_hooks || 'jdwp' }}
+          DROP_HOOKS: ${{ inputs.drop_hooks || 'jdwp,interp,oat,pretty,gc,jdwpsym' }}
         run: |
           bash scripts/47-build-gadget-extra.sh \
             "${{ inputs.target_host || 'android-arm64' }}" build-identity.json
@@ -367,13 +374,15 @@ jobs:
               `GLib-GObject`、`org_gtk_gdbus_general`、`base-agent-session.vala` 等）
             - `gtypes-p5.json`：server/agent 的 P5 改名映射（`subprojects`、
               `bindings/gumjs/gumv8`）
-            - `frida_sepolicy-<label>.zip`：**KSU/APatch 独立模块**，开机把
-              `<label>_file` / `<label>_<mfdtype>` 类型和 `execmem` 规则打进内核策略。
+            - `frida_sepolicy-<label>.zip`：**KSU/APatch 独立模块，本版起为必装**。
+              开机把 `<label>_file` / `<label>_<mfdtype>` 类型和 `execmem` 规则打进
+              内核策略；server/gadget 已改为完全不读 `/sys/fs/selinux/policy`、
+              不回写 `/sys/fs/selinux/load`（`17-skip-selinux-write.py`），
+              agent 打标改走自身域的降级路径，由本模块授权。
               装了 Zygisk 实现（OnyxZygisk / ZygiskNext）后
-              `/sys/fs/selinux/policy` 读不出来，frida 无法自行注入类型，
-              agent 会以 `Agent connection closed unexpectedly` 失败 ——
-              刷这个模块即可解决。规则对 frida 版本不敏感：真正生效的是
-              4 条纯域级 `allow`（su/ksu），与词根、server 版本无关。
+              `/sys/fs/selinux/policy` 读不出来，不刷本模块 agent 会以
+              `Agent connection closed unexpectedly` 失败。规则对 frida 版本不敏感：
+              真正生效的是 4 条纯域级 `allow`（su/ksu），与词根、server 版本无关。
           files: |
             dist/scllqk-server
             dist/scllqk-gadget.so

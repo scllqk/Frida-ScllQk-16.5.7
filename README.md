@@ -16,10 +16,11 @@ Release 发布 server / gadget 两件套 + 一个 KSU 补丁模块（agent 只�
 ```
 第一次构建（server / agent / gadget 基础版）：
 00-fetch-source → 10-source-mod → 38-relabel-internal → 16-selinux-fallback
-              → 15-rename-meson-refs → 20-build → 30-postbuild(31/32/33/34/34b/35/36/39/41/49)
+              → 17-skip-selinux-write → 15-rename-meson-refs → 20-build
+              → 30-postbuild(31/32/33/34/34b/35/36/39/41/49)
 
 第二次构建（只出 gadget 强化版，47-build-gadget-extra.sh）：
-重铺源码 → 10 → 38 → 45(B1-B3/D1) → 16 → 15 → 20-build → 34/34b
+重铺源码 → 10 → 38 → 45(B1-B3/D1) → 16 → 17 → 15 → 20-build → 34/34b
               → 30-postbuild → 39 → 41 → 46(gtypes) → dist/scllqk-gadget.so
 
 37-gen-sepolicy → Release（server + gadget + zip）
@@ -56,6 +57,8 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 
 `drop_hooks` 是逗号分隔的字符串（不是枚举），可选：
 `jdwp` `interp` `oat` `pretty` `gc` `jdwpsym`；未知项由 `34b` 直接报错退出。
+**默认值已是全六项**（此前仅 `jdwp`，导致 PrettyMethod/OAT/GC 等 libart hook 仍在）；
+要回退单项就显式传少了那项的字符串，完全不删传 `none`。
 
 ## 三层魔改
 
@@ -106,6 +109,14 @@ python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 2. `scripts/37-gen-sepolicy.py`（生成 KSU 模块）：`su` + `ksu` 双域、补
    `allow <dom> <dom> file {…}` 与 `process execmem`，并自带 `post-fs-data.sh` 自 apply
    （该版 KSU 开机只应用 `type`，不应用 `allow`）。
+3. `scripts/17-skip-selinux-write.py`（新增，根因层）：既然 37 模块已预置全部类型与
+   allow，frida 根本不需要读 `/sys/fs/selinux/policy` 再写回 `/sys/fs/selinux/load`。
+   现在 `frida_selinux_patch_policy()` 开头直接返回 —— 既不再产生 policy 写回带来的
+   `NETLINK_ROUTE`/`NETLINK_GETNEIGH` 位丢失（文章第 02 检测面），也少一个 SELinux
+   写内核的行为痕迹。`frida_selinux_policy_patched` 保持 FALSE，memfd 不经 setfilecon
+   落到自身域，由 37 模块的 `allow su su file` / `allow ksu ksu file` / `process execmem`
+   覆盖。**因此 server/gadget 必须与同版 `frida_sepolicy-<label>.zip` 配对使用**；
+   未装该模块时 agent 会按降级路径失败（不是二进制回归）。
 
 规则文件对 frida 版本不敏感：真正生效的是 4 条纯域级 `allow`，任何 16.x server 配任何一版 zip 都能跑。
 
@@ -117,6 +128,7 @@ scripts/
   10-source-mod.py          源码级魔改（10 组改动 + VERIFY 自检）
   15-rename-meson-refs.py   meson 引用的 scllqk-* 文件名对齐
   16-selinux-fallback.py    B 方案：policy 读不到时跳过 memfd 打标
+  17-skip-selinux-write.py  根因层：完全不读/不写 policy（配合 37 模块）
   20-build.sh               本地 Docker 编译（CI 用 20-build-native.sh）
   30-postbuild-patch.sh     补刀链总装 + 静态验证
   31/32/33/35               字符串、GType、quark、static 符号等长随机化
