@@ -129,6 +129,15 @@ allow ksu shell_data_file dir search
 allow su zygote_exec file execute
 allow ksu zygote_exec file execute
 
+# ---- 目标进程域（spawn 时 agent 在 App 域，不在 su/ksu）----
+# 官方 patch.c 的规则 source 是 `domain` 属性（覆盖所有域），不是某个具体域。
+# 之前只写 su/ksu 时：frida-ps -a 能过（agent 在 server 自身域），但 spawn 必失败。
+allow domain {label}_{mfdtype} file {{ open read write getattr execute map }}
+allow domain {label}_file dir {{ search }}
+allow domain {label}_file file {{ open read getattr execute map }}
+# helper 的 memfd 没有 setfilecon（上游也是），保持 tmpfs 标签，目标域也要能 map
+allow domain tmpfs file {{ open read write getattr execute map }}
+
 # ---- 可执行内存映射 ----
 allow su su process execmem
 allow ksu ksu process execmem
@@ -189,7 +198,10 @@ def main() -> int:
                   "allow su su process sigchld",
                   "allow ksu ksu process sigchld",
                   "allow su shell_data_file dir search",
-                  "allow ksu zygote_exec file execute"):
+                  "allow ksu zygote_exec file execute",
+                  f"allow domain {label}_{mfdtype} file",
+                  f"allow domain {label}_file dir",
+                  "allow domain tmpfs file"):
         if token not in rule:
             raise SystemExit(f"✗ 生成的规则缺少: {token}")
 
