@@ -136,10 +136,14 @@ sys.exit(1 if bad else 0)
 PY
 # 5b. 替换特征必须在（从 identity.json 读，不硬编码）
 python3 - "$IDENTITY_ABS" <<'PY' || FAIL=1
-import json, subprocess, sys
+import json, os, subprocess, sys
 d = json.load(open(sys.argv[1]))
 r = d["roots"]
 mfdtype = r.get("mfdtype") or r["label"][:6]
+# 17-skip-selinux-write 已让 frida 完全不读/不写 policy：
+# frida_selinux_{memfd,file}_context() 恒返回 NULL，编译器会消掉 label 字面量。
+# 这时的正确断言是「label 不存在」，而不是「label 必须在」。
+label_removed = os.environ.get("SELINUX_LABEL_REMOVED") == "1"
 checks = [
     # ★ 2026-10-29 P3：memfd 4 flavor 独立词根（无横杠/数字），逐个查存在
     ("memfd 名 32", r["memfd32"]),
@@ -149,7 +153,8 @@ checks = [
     ("helper 临时名 32", r["hlp32"]),
     ("helper 临时名 64", r["hlp64"]),
     # B 档：memfd SELinux 类型后缀不再固定 _memfd
-    ("selinux label", r["label"] + "_" + mfdtype),
+    # 17 生效时该类型已不再使用，字面量会被编译器消除（见下方反向断言）
+    (("selinux label", r["label"] + "_" + mfdtype) if not label_removed else None),
     ("socket 前缀", "/" + r["socket"] + "-"),
     # ⚠️ 30 在 49 之前跑：这里仍校验源码态 re.frida.server；
     #    产物级改成 re.<socket>.server 由 49 之后断言（见 build.yml）。
@@ -164,12 +169,22 @@ checks = [
 files = ["scllqk-server", "scllqk-agent.so", "scllqk-gadget.so"]
 blob = subprocess.run(["strings", "-a"] + files, capture_output=True, text=True).stdout
 fail = False
-for name, needle in checks:
+for item in checks:
+    if item is None:
+        continue
+    name, needle = item
     if needle not in blob:
         print(f"  ✗ 缺失 {name}: {needle}")
         fail = True
     else:
         print(f"  ✓ {name}: {needle}")
+if label_removed:
+    token = r["label"] + "_" + mfdtype
+    if token in blob:
+        print(f"  ✗ 17 已启用但 SELinux label 仍在产物里: {token}")
+        fail = True
+    else:
+        print(f"  ✓ SELinux label 已移除（17-skip-selinux-write 生效）")
 # B 档防倒退：旧的固定 _memfd 类型不得再出现
 old_memfd_ctx = f"u:object_r:{r['label']}_memfd:s0"
 if old_memfd_ctx in blob:

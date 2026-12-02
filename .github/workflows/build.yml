@@ -134,6 +134,10 @@ jobs:
           make -j"$(nproc)"
 
       - name: Postbuild patch chain + static verify
+        env:
+          # 17 生效后 policy 类型不再被引用，编译器会消掉 label 字面量；
+          # 30 此时改做反向断言（label 必须不在产物里）。
+          SELINUX_LABEL_REMOVED: "1"
         run: |
           # 30 脚本内部 cd 到 out/ 相对路径运行补刀 —— 在树根执行即可
           bash scripts/30-postbuild-patch.sh --identity build-identity.json
