@@ -133,10 +133,6 @@ jobs:
           # invalid address；只包 system_server 这一处，不能吞 target 错误
           python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
           python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod --check
-          # 52 Frida arm64 Interceptor 默认用同页 ldr literal 跳板；
-          # KPM shadow 页不可自读，改成 movz/movk/br，避免 livelock
-          python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
-          python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
           cd src/frida-mod/build
           make -j"$(nproc)"
 
