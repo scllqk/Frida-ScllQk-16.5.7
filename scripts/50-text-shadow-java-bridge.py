@@ -51,14 +51,17 @@ PRELUDE = r"""
     var cmdline = File.readAllText('/proc/self/cmdline');
     if (cmdline.indexOf('system_server') !== -1 ||
         cmdline.indexOf('zygote') !== -1) {
+      try { console.log('[ts] skip preloaded pid=' + Process.id); } catch (e) {}
       return;
     }
   } catch (e) {
     // Cannot read /proc/self/cmdline: fail closed. Installing in an
     // unknown preloaded process is worse than losing the wrapper.
+    try { console.log('[ts] skip unknown pid=' + Process.id); } catch (e) {}
     return;
   }
   globalThis.__scllqkTextShadowInstalled = true;
+  try { console.log('[ts] install pid=' + Process.id + ' cmd=' + cmdline.slice(0, 64)); } catch (e) {}
 
   var SLOT = 4096;
   var PAGE_MASK = ptr('0xfffffffffffff000');
@@ -200,6 +203,7 @@ PRELUDE = r"""
         }
         if (ok) {
           active.add(key);
+          try { console.log('[ts] protect ' + key + ' pcs=' + list.length); } catch (e) {}
         } else {
           disabled = true;
           if (!warned) {
