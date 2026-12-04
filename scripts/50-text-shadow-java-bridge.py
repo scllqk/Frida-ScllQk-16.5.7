@@ -311,38 +311,45 @@ PRELUDE = r"""
    * so protectDirty() never protects it.
    */
   function rewriteLiteralRedirect(address, code, size) {
-    if (!(code instanceof ArrayBuffer) || size < 16) {
-      return code;
+    if (size < 16) {
+      return false;
     }
-    var src = new Uint8Array(code);
+    var src;
+    if (code instanceof ArrayBuffer) {
+      src = new Uint8Array(code);
+    } else if (code instanceof NativePointer) {
+      src = new Uint8Array(Memory.readByteArray(code, size));
+    } else {
+      return false;
+    }
     if (src.length < 16) {
-      return code;
+      return false;
     }
     var ldr = readU32(src, 0);
     var br = readU32(src, 4);
     if ((ldr & 0xff000000) !== 0x58000000) {
-      return code;
+      return false;
     }
     var rt = ldr & 31;
     var literalOffset = ((ldr >>> 5) & 0x7ffff) * 4;
     if (literalOffset + 8 > src.length) {
-      return code;
+      return false;
     }
     if (((br & 0xfffffc1f) >>> 0) !== 0xd61f0000 ||
         ((br >>> 5) & 31) !== rt) {
-      return code;
+      return false;
     }
     var target = readU32(src, literalOffset) +
         readU32(src, literalOffset + 4) * 4294967296;
     if (target >= 0x1000000000000) {
-      return code;
+      return false;
     }
     var pc = addressNumber(address);
     var pcPage = Math.floor(pc / 4096) * 4096;
     var targetPage = Math.floor(target / 4096) * 4096;
     var delta = targetPage - pcPage;
     if (delta < -2147483648 || delta > 2147479552) {
-      return code;
+      return false;
     }
     var imm = Math.floor(delta / 4096) & 0x1fffff;
     var adrp = (0x90000000 | ((imm & 3) << 29) |
@@ -354,15 +361,32 @@ PRELUDE = r"""
     writeU32(out, 4, add);
     writeU32(out, 8, (0xd61f0000 | (rt << 5)) >>> 0);
     writeU32(out, 12, 0xd503201f);
+    if (code instanceof ArrayBuffer) {
+      // Caller can use out.buffer directly.  This path is only used by the
+      // unit harness; Memory.patchCode receives a NativePointer buffer.
+    } else {
+      Memory.writeByteArray(code, out.buffer);
+    }
     debugNote('[ts] rewrite literal redirect with adrp');
-    return out.buffer;
+    return true;
   }
 
   function hasSamePageLiteral(code, size) {
-    if (!(code instanceof ArrayBuffer) || size < 16) {
+    if (size < 16) {
       return false;
     }
-    var bytes = new Uint8Array(code);
+    var bytes;
+    if (code instanceof ArrayBuffer) {
+      bytes = new Uint8Array(code);
+    } else if (code instanceof NativePointer) {
+      try {
+        bytes = new Uint8Array(Memory.readByteArray(code, size));
+      } catch (e) {
+        return false;
+      }
+    } else {
+      return false;
+    }
     if (bytes.length < 16) {
       return false;
     }
@@ -572,23 +596,26 @@ PRELUDE = r"""
   var memoryWrapper = cloneGlobal(originalMemory, {
     patchCode: function (address, size, code) {
       prepare(address, size);
-      var patchedCode = code;
-      try {
-        patchedCode = rewriteLiteralRedirect(address, code, size);
-      } catch (e) {
-        // Leave the original patch intact if the buffer is not the expected
-        // Frida ldr+br+literal shape.
-      }
-      if (hasSamePageLiteral(patchedCode, size)) {
-        try {
-          unsafePages.add(pageOf(address).toString());
-          debugNote('[ts] unsafe literal page ' + pageOf(address));
-        } catch (e) {
-        }
+      var replacementCode = code;
+      if (typeof code === 'function') {
+        replacementCode = function (codePtr) {
+          var result = code(codePtr);
+          try {
+            if (!rewriteLiteralRedirect(address, codePtr, size) &&
+                hasSamePageLiteral(codePtr, size)) {
+              unsafePages.add(pageOf(address).toString());
+              debugNote('[ts] unsafe literal page ' + pageOf(address));
+            }
+          } catch (e) {
+            // The callback can be a non-standard patch writer; do not break
+            // it just because the byte rewrite did not match.
+          }
+          return result;
+        };
       }
       var result;
       try {
-        result = patchCode(address, size, patchedCode);
+        result = patchCode(address, size, replacementCode);
       } catch (e) {
         // installLaunchTimeoutRemovalInstrumentation() can throw
         // "Error: invalid address" here on stock Frida as well. That is
