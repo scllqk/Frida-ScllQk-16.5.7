@@ -114,6 +114,7 @@ PRELUDE = r"""
   var pcs = new Map();
   var active = new Set();
   var dirty = new Set();
+  var unsafePages = new Set();
   var disabled = false;
   var warned = false;
 
@@ -201,6 +202,18 @@ PRELUDE = r"""
     }
   }
 
+  function markUnsafeIfLiteral(addr) {
+    try {
+      var bytes = Memory.readByteArray(ptr(addr.toString()), 16);
+      if (hasSamePageLiteral(bytes, 16)) {
+        unsafePages.add(pageOf(addr).toString());
+        debugNote('[ts] unsafe native literal page ' + pageOf(addr));
+      }
+    } catch (e) {
+      // Reading the target page is best-effort; failure must not break attach.
+    }
+  }
+
   function addPc(addr) {
     if (disabled) {
       return;
@@ -261,6 +274,104 @@ PRELUDE = r"""
     return false;
   }
 
+  function readU32(bytes, off) {
+    return (bytes[off] |
+            (bytes[off + 1] << 8) |
+            (bytes[off + 2] << 16) |
+            (bytes[off + 3] << 24)) >>> 0;
+  }
+
+  function writeU32(bytes, off, value) {
+    bytes[off] = value & 0xff;
+    bytes[off + 1] = (value >>> 8) & 0xff;
+    bytes[off + 2] = (value >>> 16) & 0xff;
+    bytes[off + 3] = (value >>> 24) & 0xff;
+  }
+
+  function addressNumber(address) {
+    if (typeof address === 'number') {
+      return address;
+    }
+    return parseInt(address.toString(), 16);
+  }
+
+  /*
+   * Frida Java bridge patch shape:
+   *   ldr xN, [pc, #8]
+   *   br  xN
+   *   .quad trampoline
+   * The literal is a data read from the target page, which is fatal under
+   * KPM text-shadow.  Rewrite it to:
+   *   adrp xN, target_page
+   *   add  xN, xN, #offset
+   *   br   xN
+   *   nop
+   * No data is read from the protected page.  If the target has PAC bits or
+   * is outside ADRP range, leave the original patch and mark its page unsafe
+   * so protectDirty() never protects it.
+   */
+  function rewriteLiteralRedirect(address, code, size) {
+    if (!(code instanceof ArrayBuffer) || size < 16) {
+      return code;
+    }
+    var src = new Uint8Array(code);
+    if (src.length < 16) {
+      return code;
+    }
+    var ldr = readU32(src, 0);
+    var br = readU32(src, 4);
+    if ((ldr & 0xff000000) !== 0x58000000) {
+      return code;
+    }
+    var rt = ldr & 31;
+    var literalOffset = ((ldr >>> 5) & 0x7ffff) * 4;
+    if (literalOffset + 8 > src.length) {
+      return code;
+    }
+    if (((br & 0xfffffc1f) >>> 0) !== 0xd61f0000 ||
+        ((br >>> 5) & 31) !== rt) {
+      return code;
+    }
+    var target = readU32(src, literalOffset) +
+        readU32(src, literalOffset + 4) * 4294967296;
+    if (target >= 0x1000000000000) {
+      return code;
+    }
+    var pc = addressNumber(address);
+    var pcPage = Math.floor(pc / 4096) * 4096;
+    var targetPage = Math.floor(target / 4096) * 4096;
+    var delta = targetPage - pcPage;
+    if (delta < -2147483648 || delta > 2147479552) {
+      return code;
+    }
+    var imm = Math.floor(delta / 4096) & 0x1fffff;
+    var adrp = (0x90000000 | ((imm & 3) << 29) |
+        (((imm >> 2) & 0x7ffff) << 5) | rt) >>> 0;
+    var add = (0x91000000 | ((target - targetPage) << 10) |
+        (rt << 5) | rt) >>> 0;
+    var out = new Uint8Array(src);
+    writeU32(out, 0, adrp);
+    writeU32(out, 4, add);
+    writeU32(out, 8, (0xd61f0000 | (rt << 5)) >>> 0);
+    writeU32(out, 12, 0xd503201f);
+    debugNote('[ts] rewrite literal redirect with adrp');
+    return out.buffer;
+  }
+
+  function hasSamePageLiteral(code, size) {
+    if (!(code instanceof ArrayBuffer) || size < 16) {
+      return false;
+    }
+    var bytes = new Uint8Array(code);
+    if (bytes.length < 16) {
+      return false;
+    }
+    var ldr = readU32(bytes, 0);
+    var br = readU32(bytes, 4);
+    return (ldr & 0xff000000) === 0x58000000 &&
+        ((br & 0xfffffc1f) >>> 0) === 0xd61f0000;
+  }
+
   function protectDirty() {
     if (disabled) {
       return;
@@ -268,6 +379,14 @@ PRELUDE = r"""
     try {
       dirty.forEach(function (key) {
         var page = ptr(key);
+        if (unsafePages.has(key)) {
+          // A patch on this page still contains a same-page ldr literal.
+          // Protecting it would fault read -> original -> exec -> shadow
+          // forever.  Keep the live Frida patch functional and leave KPM out.
+          debugNote('[ts] skip unsafe literal page ' + key);
+          dirty.delete(key);
+          return;
+        }
         var list = pcs.get(key);
         if (list === undefined || list.length === 0) {
           dirty.delete(key);
@@ -392,6 +511,7 @@ PRELUDE = r"""
         throw e;
       }
       addPc(addr);
+      markUnsafeIfLiteral(addr);
       return result;
     },
     replace: function (target, replacement, data) {
@@ -410,6 +530,7 @@ PRELUDE = r"""
         throw e;
       }
       addPc(addr);
+      markUnsafeIfLiteral(addr);
       return result;
     },
     flush: function () {
@@ -443,6 +564,7 @@ PRELUDE = r"""
       pcs.clear();
       originals.clear();
       mmapPages.clear();
+      unsafePages.clear();
       return result;
     }
   });
@@ -450,9 +572,23 @@ PRELUDE = r"""
   var memoryWrapper = cloneGlobal(originalMemory, {
     patchCode: function (address, size, code) {
       prepare(address, size);
+      var patchedCode = code;
+      try {
+        patchedCode = rewriteLiteralRedirect(address, code, size);
+      } catch (e) {
+        // Leave the original patch intact if the buffer is not the expected
+        // Frida ldr+br+literal shape.
+      }
+      if (hasSamePageLiteral(patchedCode, size)) {
+        try {
+          unsafePages.add(pageOf(address).toString());
+          debugNote('[ts] unsafe literal page ' + pageOf(address));
+        } catch (e) {
+        }
+      }
       var result;
       try {
-        result = patchCode(address, size, code);
+        result = patchCode(address, size, patchedCode);
       } catch (e) {
         // installLaunchTimeoutRemovalInstrumentation() can throw
         // "Error: invalid address" here on stock Frida as well. That is

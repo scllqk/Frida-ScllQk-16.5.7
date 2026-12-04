@@ -1,58 +1,69 @@
 #!/usr/bin/env python3
-"""Avoid Frida's 16-byte same-page literal redirect on arm64.
+"""Keep Frida's arm64 Interceptor trampoline out of the protected page.
 
-Frida's arm64 Interceptor uses this 16-byte redirect when the target is not
-within ADRP range:
+The old 16-byte redirect is:
 
   ldr x16, [pc, #8]
   br  x16
   .dword trampoline
 
-Under KPM text-shadow the shadow page is execute-only.  The literal load is a
-data read from the same page, so it faults to the original page, then the next
-instruction fetch faults back to the shadow page: a livelock.  Android 14
-Settings/Calculator show millions of read/exec faults and eventually SIGBUS.
+Under KPM text-shadow the literal read is a same-page data read.  It faults to
+the original page, then the next instruction fetch faults back to the shadow
+page, producing a read/exec livelock.
 
-Replace that form with four ALU/branch instructions (also exactly 16 bytes):
+This patch makes the trampoline allocation prefer the existing 8-byte
+ADRP + BR form.  The trampoline slice is allocated within ADRP distance and is
+page aligned, so the redirect contains no literal load at all:
 
-  movz xN, #bits[15:0]
-  movk xN, #bits[31:16], lsl #16
-  movk xN, #bits[47:32], lsl #32
-  br   xN
+  adrp x16, <trampoline page>
+  br   x16
 
-No literal load means execution never reads the protected page as data.
-
-The Java bridge path is handled separately in scripts/50 (Memory.patchCode
-rewrites the same pattern before passing it to Frida).  This script covers the
-native Interceptor path in frida-gum.
+If a near slice cannot be allocated, Frida's original 16-byte form remains the
+fallback.  The Java bridge wrapper (scripts/50) marks such pages as unsafe and
+does not protect them, so a fallback cannot livelock the kernel.
 """
 import argparse
 import sys
 from pathlib import Path
 
-MARK = "scllqk: no same-page literal redirect"
-OLD = """      case 16:
-        gum_arm64_writer_put_ldr_reg_address (aw, data->scratch_reg, on_enter);
-        gum_arm64_writer_put_br_reg (aw, data->scratch_reg);
-        break;
+MARK = "scllqk: prefer adrp trampoline"
+OLD = """  if (gum_arm64_relocator_can_relocate (function_address, 16,
+      GUM_SCENARIO_ONLINE, &redirect_limit, &data->scratch_reg))
+  {
+    data->redirect_code_size = 16;
+
+    ctx->trampoline_slice = gum_code_allocator_alloc_slice (self->allocator);
+  }
 """
-NEW = """      case 16:
-        /* scllqk: no same-page literal redirect
-         * ldr literal on a KPM shadow page livelocks: read faults to the
-         * original page, then instruction fetch faults back to shadow.
-         * Four ALU/branch instructions are also exactly 16 bytes. */
-        {
-          guint64 target = (guint64) on_enter;
-          guint32 reg = (guint32) data->scratch_reg;
-          gum_arm64_writer_put_instruction (aw,
-              0xd2800000U | (((guint32) (target & 0xffffU)) << 5) | reg);
-          gum_arm64_writer_put_instruction (aw,
-              0xf2a00000U | (((guint32) ((target >> 16) & 0xffffU)) << 5) | reg);
-          gum_arm64_writer_put_instruction (aw,
-              0xf2c00000U | (((guint32) ((target >> 32) & 0xffffU)) << 5) | reg);
-          gum_arm64_writer_put_br_reg_no_auth (aw, data->scratch_reg);
-        }
-        break;
+NEW = """  if (gum_arm64_relocator_can_relocate (function_address, 16,
+      GUM_SCENARIO_ONLINE, &redirect_limit, &data->scratch_reg))
+  {
+    /* scllqk: prefer adrp trampoline
+     * First try a page-aligned trampoline within ADRP range.  The
+     * 8-byte adrp+br redirect has no same-page literal load, so it is
+     * safe for KPM text-shadow pages. */
+    if (redirect_limit >= 8)
+    {
+      GumAddressSpec spec;
+
+      spec.near_address = GSIZE_TO_POINTER (
+          GPOINTER_TO_SIZE (function_address) &
+          ~((gsize) (GUM_ARM64_LOGICAL_PAGE_SIZE - 1)));
+      spec.max_distance = GUM_ARM64_ADRP_MAX_DISTANCE;
+
+      ctx->trampoline_slice = gum_code_allocator_try_alloc_slice_near (
+          self->allocator, &spec, GUM_ARM64_LOGICAL_PAGE_SIZE);
+      if (ctx->trampoline_slice != NULL)
+      {
+        data->redirect_code_size = 8;
+        return TRUE;
+      }
+    }
+
+    data->redirect_code_size = 16;
+
+    ctx->trampoline_slice = gum_code_allocator_alloc_slice (self->allocator);
+  }
 """
 
 
@@ -79,7 +90,7 @@ def main():
                 print(f"✓ already patched: {path}")
             continue
         if OLD not in text:
-            print(f"✗ 16-byte redirect block not found: {path}", file=sys.stderr)
+            print(f"✗ prepare_trampoline block not found: {path}", file=sys.stderr)
             return 1
         if args.check:
             print(f"✗ not patched: {path}", file=sys.stderr)
@@ -90,7 +101,7 @@ def main():
     if args.check:
         print(f"检查完成: {len(files)} 个 guminterceptor-arm64.c")
     else:
-        print(f"完成: {changed}/{len(files)} 个 guminterceptor-arm64.c 已改写 16-byte redirect")
+        print(f"完成: {changed}/{len(files)} 个 guminterceptor-arm64.c 已改为优先 ADRP 跳板")
     return 0
 
 
