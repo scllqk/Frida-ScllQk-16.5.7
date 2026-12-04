@@ -51,8 +51,31 @@ PRELUDE = r"""
     try { send({ ts: msg, pid: Process.id }); } catch (e) {}
   }
 
+  function readCmdline() {
+    try {
+      return File.readAllText('/proc/self/cmdline');
+    } catch (e) {
+      // Some preloaded/internal-agent runtimes do not expose File.
+      // Read /proc/self/cmdline through libc instead of failing open.
+      var open = new NativeFunction(Module.getExportByName(null, 'open'), 'int', ['pointer', 'int']);
+      var read = new NativeFunction(Module.getExportByName(null, 'read'), 'long', ['int', 'pointer', 'ulong']);
+      var close = new NativeFunction(Module.getExportByName(null, 'close'), 'int', ['int']);
+      var path = Memory.allocUtf8String('/proc/self/cmdline');
+      var fd = open(path, 0);
+      if (fd < 0) throw e;
+      try {
+        var buf = Memory.alloc(256);
+        var n = read(fd, buf, 255);
+        if (n <= 0) throw e;
+        return buf.readUtf8String(n);
+      } finally {
+        close(fd);
+      }
+    }
+  }
+
   try {
-    var cmdline = File.readAllText('/proc/self/cmdline');
+    var cmdline = readCmdline();
     if (cmdline.indexOf('system_server') !== -1 ||
         cmdline.indexOf('zygote') !== -1) {
       note('skip preloaded');
