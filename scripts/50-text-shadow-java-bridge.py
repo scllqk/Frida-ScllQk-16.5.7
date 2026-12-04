@@ -48,6 +48,9 @@ PRELUDE = r"""
   // installing it in Android 14's system_server has caused
   // Signal Catcher/watchdog abort even when the KPM is not loaded.
   function note(msg) {
+    try { console.log(msg); } catch (e) {}
+  }
+  function targetNote(msg) {
     try { send({ ts: msg, pid: Process.id }); } catch (e) {}
   }
 
@@ -65,7 +68,7 @@ PRELUDE = r"""
     return;
   }
   globalThis.__scllqkTextShadowInstalled = true;
-  note('install cmd=' + cmdline.slice(0, 64));
+  targetNote('install cmd=' + cmdline.slice(0, 64));
 
   var SLOT = 4096;
   var PAGE_MASK = ptr('0xfffffffffffff000');
@@ -207,7 +210,7 @@ PRELUDE = r"""
         }
         if (ok) {
           active.add(key);
-          note('protect ' + key + ' pcs=' + list.length);
+          targetNote('protect ' + key + ' pcs=' + list.length);
         } else {
           disabled = true;
           if (!warned) {
