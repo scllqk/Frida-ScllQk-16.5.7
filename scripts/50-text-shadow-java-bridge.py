@@ -47,11 +47,14 @@ PRELUDE = r"""
   // Java bridge there, and this wrapper is only needed in the target app;
   // installing it in Android 14's system_server has caused
   // Signal Catcher/watchdog abort even when the KPM is not loaded.
-  function note(msg) {
-    try { console.log(msg); } catch (e) {}
-  }
-  function targetNote(msg) {
-    try { console.log(msg); } catch (e) {}
+  var DEBUG = false;
+  try {
+    DEBUG = !!globalThis.__scllqkTextShadowDebug;
+  } catch (e) {}
+  function debugNote(msg) {
+    if (DEBUG) {
+      try { console.log(msg); } catch (e) {}
+    }
   }
 
   function readCmdline() {
@@ -81,17 +84,17 @@ PRELUDE = r"""
     var cmdline = readCmdline();
     if (cmdline.indexOf('system_server') !== -1 ||
         cmdline.indexOf('zygote') !== -1) {
-      note('skip preloaded');
+      debugNote('skip preloaded');
       return;
     }
   } catch (e) {
     // Cannot read /proc/self/cmdline: fail closed. Installing in an
     // unknown preloaded process is worse than losing the wrapper.
-    note('skip unknown');
+    debugNote('skip unknown');
     return;
   }
   globalThis.__scllqkTextShadowInstalled = true;
-  targetNote('install cmd=' + cmdline.slice(0, 64));
+  debugNote('install cmd=' + cmdline.slice(0, 64));
 
   var SLOT = 4096;
   var PAGE_MASK = ptr('0xfffffffffffff000');
@@ -107,6 +110,7 @@ PRELUDE = r"""
   }
 
   var originals = new Map();
+  var mmapPages = new Set();
   var pcs = new Map();
   var active = new Set();
   var dirty = new Set();
@@ -131,6 +135,7 @@ PRELUDE = r"""
   }
 
   var mmapFn = null;
+  var munmapFn = null;
   function ensureOriginal(page) {
     var key = page.toString();
     var buf = originals.get(key);
@@ -153,13 +158,20 @@ PRELUDE = r"""
       if (buf.isNull() || buf.equals(ptr('-1'))) {
         throw new Error('[ts] mmap clean page failed');
       }
+      if (munmapFn === null) {
+        var munmapPtr = Module.getExportByName(null, 'munmap');
+        if (munmapPtr !== null) {
+          munmapFn = new NativeFunction(munmapPtr, 'int', ['pointer', 'ulong']);
+        }
+      }
+      mmapPages.add(key);
     } else {
       var raw = Memory.alloc(SLOT * 2);
       var off = (SLOT - (raw.toInt32() & (SLOT - 1))) & (SLOT - 1);
       buf = raw.add(off);
     }
     Memory.copy(buf, page, SLOT);
-    console.log('[ts] clean page pid=' + Process.id + ' buf=' + buf + ' range=' + (Process.findRangeByAddress(buf) ? Process.findRangeByAddress(buf).protection : 'none'));
+    debugNote('[ts] clean page pid=' + Process.id + ' buf=' + buf + ' range=' + (Process.findRangeByAddress(buf) ? Process.findRangeByAddress(buf).protection : 'none'));
     originals.set(key, buf);
     return buf;
   }
@@ -231,6 +243,24 @@ PRELUDE = r"""
     }
   }
 
+  function pageChanged(key) {
+    var orig = originals.get(key);
+    if (orig === undefined) {
+      return true;
+    }
+    var before = new Uint8Array(Memory.readByteArray(orig, SLOT));
+    var after = new Uint8Array(Memory.readByteArray(ptr(key), SLOT));
+    if (before.length !== SLOT || after.length !== SLOT) {
+      return true;
+    }
+    for (var i = 0; i < SLOT; i++) {
+      if (before[i] !== after[i]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function protectDirty() {
     if (disabled) {
       return;
@@ -240,6 +270,29 @@ PRELUDE = r"""
         var page = ptr(key);
         var list = pcs.get(key);
         if (list === undefined || list.length === 0) {
+          dirty.delete(key);
+          return;
+        }
+        var changed = pageChanged(key);
+        if (active.has(key) && !changed) {
+          // Still protected and the page still observes the clean copy; a
+          // later flush without a write must not issue another PROTECT.
+          dirty.delete(key);
+          return;
+        }
+        if (active.has(key)) {
+          // pageChanged() saw the live patched page while KPM had marked it
+          // active. That means KPM released the shadow after a post-protect
+          // write (DORMANT); drop the stale state and re-protect from the
+          // original clean page below.
+          unprotectPage(page);
+        }
+        if (!changed) {
+          // Most Java hooks only replace ArtMethod metadata, not code bytes.
+          // Protecting an unchanged hot libart page makes KPM fault on every
+          // read/exec and can starve the app's main thread.
+          debugNote('[ts] skip unchanged page ' + key);
+          dirty.delete(key);
           return;
         }
         var orig = originals.get(key);
@@ -254,7 +307,8 @@ PRELUDE = r"""
         }
         if (ok) {
           active.add(key);
-          targetNote('protect ' + key + ' pcs=' + list.length);
+          dirty.delete(key);
+          debugNote('[ts] protect ' + key + ' pcs=' + list.length);
         } else {
           disabled = true;
           if (!warned) {
@@ -372,8 +426,23 @@ PRELUDE = r"""
       } catch (e) {
         // The process is going away; do not let cleanup break detach.
       }
+      try {
+        if (munmapFn !== null) {
+          mmapPages.forEach(function (key) {
+            var buf = originals.get(key);
+            if (buf !== undefined) {
+              munmapFn(buf, SLOT);
+            }
+          });
+        }
+      } catch (e) {
+        // Best-effort cleanup; never break detachAll.
+      }
       active.clear();
       dirty.clear();
+      pcs.clear();
+      originals.clear();
+      mmapPages.clear();
       return result;
     }
   });
@@ -395,7 +464,7 @@ PRELUDE = r"""
         // particular hook is optional and otherwise aborts the whole bridge
         // before any real libart patch can be protected.
         if (String(e).indexOf('invalid address') !== -1) {
-          console.log('[ts] skip invalid patch ' + address);
+          debugNote('[ts] skip invalid patch ' + address);
           dirty.clear();
           return;
         }
@@ -410,7 +479,7 @@ PRELUDE = r"""
 
   globalThis.Interceptor = interceptorWrapper;
   globalThis.Memory = memoryWrapper;
-  console.log('[ts] wrapper installed');
+  debugNote('[ts] wrapper installed');
 })();
 /* scllqk-text-shadow-end */
 """
