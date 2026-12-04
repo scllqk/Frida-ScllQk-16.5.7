@@ -227,6 +227,7 @@ PRELUDE = r"""
         for (var i = 0; i < list.length; i++) {
           var r = prctl(0x45820, list[i], orig, ptr(0), ptr(0));
           if (r < 0) {
+            console.log('[ts] protect failed page=' + key + ' pc=' + list[i] + ' orig=' + orig + ' ret=' + r);
             ok = false;
             break;
           }
