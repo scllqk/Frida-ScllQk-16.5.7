@@ -322,7 +322,15 @@ PRELUDE = r"""
       // harmless while KPM is absent, but calling PROTECT for an
       // unpatched page makes the kernel text-shadow path run in
       // system_server and has triggered watchdog/abort on Android 14.
-      // Failed patches must not reach protectDirty().
+      // Failed patches must not reach protectDirty(). Keep the wrapper
+      // installed, but let the Java bridge continue initializing: this
+      // particular hook is optional and otherwise aborts the whole bridge
+      // before any real libart patch can be protected.
+      if (String(e).indexOf('invalid address') !== -1) {
+        console.log('[ts] skip invalid patch ' + address);
+        dirty.clear();
+        return;
+      }
       dirty.clear();
       throw e;
     }
