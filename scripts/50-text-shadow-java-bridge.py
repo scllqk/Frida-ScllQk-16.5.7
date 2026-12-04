@@ -140,6 +140,7 @@ PRELUDE = r"""
     var off = (SLOT - (raw.toInt32() & (SLOT - 1))) & (SLOT - 1);
     buf = raw.add(off);
     Memory.copy(buf, page, SLOT);
+    console.log('[ts] clean page pid=' + Process.id + ' raw=' + raw + ' buf=' + buf + ' range=' + (Process.findRangeByAddress(buf) ? Process.findRangeByAddress(buf).protection : 'none'));
     originals.set(key, buf);
     return buf;
   }
