@@ -259,107 +259,137 @@ PRELUDE = r"""
   // Detection is lazy: protectDirty() disables the wrapper if the first real
   // PROTECT returns an error (old/non-KPM kernel).
 
-  try {
-  var attach = Interceptor.attach;
-  Interceptor.attach = function (target, callbacks, data) {
-    var addr;
-    try {
-      addr = ptr(target.toString());
-    } catch (e) {
-      return attach.call(this, target, callbacks, data);
-    }
-    prepare(addr, 16);
-    var result;
-    try {
-      result = attach.call(this, target, callbacks, data);
-    } catch (e) {
-      // The bridge refused this target (e.g. invalid/non-code address).
-      // Do not leave a dirty page for a later PROTECT: KPM must only see
-      // pages that were actually patched successfully.
-      dirty.clear();
-      throw e;
-    }
-    addPc(addr);
-    return result;
-  };
-
-  var replace = Interceptor.replace;
-  Interceptor.replace = function (target, replacement, data) {
-    var addr;
-    try {
-      addr = ptr(target.toString());
-    } catch (e) {
-      return replace.call(this, target, replacement, data);
-    }
-    prepare(addr, 16);
-    var result;
-    try {
-      result = replace.call(this, target, replacement, data);
-    } catch (e) {
-      dirty.clear();
-      throw e;
-    }
-    addPc(addr);
-    return result;
-  };
-
-  var flush = Interceptor.flush;
-  Interceptor.flush = function () {
-    var result = flush.apply(this, arguments);
-    protectDirty();
-    return result;
-  };
-
-  var patchCode = Memory.patchCode;
-  Memory.patchCode = function (address, size, code) {
-    prepare(address, size);
-    var result;
-    try {
-      result = patchCode.call(Memory, address, size, code);
-    } catch (e) {
-      // installLaunchTimeoutRemovalInstrumentation() can throw
-      // "Error: invalid address" here on stock Frida as well. That is
-      // harmless while KPM is absent, but calling PROTECT for an
-      // unpatched page makes the kernel text-shadow path run in
-      // system_server and has triggered watchdog/abort on Android 14.
-      // Failed patches must not reach protectDirty(). Keep the wrapper
-      // installed, but let the Java bridge continue initializing: this
-      // particular hook is optional and otherwise aborts the whole bridge
-      // before any real libart patch can be protected.
-      if (String(e).indexOf('invalid address') !== -1) {
-        console.log('[ts] skip invalid patch ' + address);
-        dirty.clear();
-        return;
+  // Frida 16.5 exposes `Memory` and `Interceptor` as frozen objects:
+  // `Object.getOwnPropertyDescriptor(Memory, 'patchCode').writable === false`
+  // and `configurable === false`. Assigning `Memory.patchCode = ...` throws
+  // TypeError and made the old prelude return before installing anything.
+  // The *global bindings* themselves are writable, so install thin wrapper
+  // objects that delegate every property/method to the original object.
+  function cloneGlobal(orig, overrides) {
+    var out = {};
+    var names = Object.getOwnPropertyNames(orig);
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      try {
+        var v = orig[name];
+        out[name] = (typeof v === 'function') ? v.bind(orig) : v;
+      } catch (e) {
+        // Some native-backed accessors may be unreadable; leave them out.
       }
-      dirty.clear();
-      throw e;
     }
-    addPcRange(address, size);
-    protectDirty();
-    return result;
-  };
-
-  var detachAll = Interceptor.detachAll;
-  Interceptor.detachAll = function () {
-    var result = detachAll.apply(this, arguments);
-    try {
-      active.forEach(function (key) {
-        prctl(0x45821, ptr(key), ptr(0), ptr(0), ptr(0));
-      });
-    } catch (e) {
-      // The process is going away; do not let cleanup break detach.
-    }
-    active.clear();
-    dirty.clear();
-    return result;
-  };
-  } catch (e) {
-    // Frida's preloaded system_server exposes a read-only Interceptor
-    // object; assigning `attach` throws "Cannot assign to read only
-    // property 'attach'" and used to abort system_server. Installation
-    // failure must never escape into the Java bridge initializer.
-    return;
+    Object.keys(overrides).forEach(function (name) {
+      out[name] = overrides[name];
+    });
+    return out;
   }
+
+  var originalMemory = Memory;
+  var originalInterceptor = Interceptor;
+  var originalPatchCode = originalMemory.patchCode.bind(originalMemory);
+  var originalAttach = originalInterceptor.attach.bind(originalInterceptor);
+  var originalReplace = originalInterceptor.replace.bind(originalInterceptor);
+  var originalFlush = originalInterceptor.flush.bind(originalInterceptor);
+  var originalDetachAll = originalInterceptor.detachAll.bind(originalInterceptor);
+
+  var attach = originalAttach;
+  var replace = originalReplace;
+  var flush = originalFlush;
+  var patchCode = originalPatchCode;
+  var detachAll = originalDetachAll;
+
+  var interceptorWrapper = cloneGlobal(originalInterceptor, {
+    attach: function (target, callbacks, data) {
+      var addr;
+      try {
+        addr = ptr(target.toString());
+      } catch (e) {
+        return attach(target, callbacks, data);
+      }
+      prepare(addr, 16);
+      var result;
+      try {
+        result = attach(target, callbacks, data);
+      } catch (e) {
+        // The bridge refused this target (e.g. invalid/non-code address).
+        // Do not leave a dirty page for a later PROTECT: KPM must only see
+        // pages that were actually patched successfully.
+        dirty.clear();
+        throw e;
+      }
+      addPc(addr);
+      return result;
+    },
+    replace: function (target, replacement, data) {
+      var addr;
+      try {
+        addr = ptr(target.toString());
+      } catch (e) {
+        return replace(target, replacement, data);
+      }
+      prepare(addr, 16);
+      var result;
+      try {
+        result = replace(target, replacement, data);
+      } catch (e) {
+        dirty.clear();
+        throw e;
+      }
+      addPc(addr);
+      return result;
+    },
+    flush: function () {
+      var result = flush();
+      protectDirty();
+      return result;
+    },
+    detachAll: function () {
+      var result = detachAll();
+      try {
+        active.forEach(function (key) {
+          prctl(0x45821, ptr(key), ptr(0), ptr(0), ptr(0));
+        });
+      } catch (e) {
+        // The process is going away; do not let cleanup break detach.
+      }
+      active.clear();
+      dirty.clear();
+      return result;
+    }
+  });
+
+  var memoryWrapper = cloneGlobal(originalMemory, {
+    patchCode: function (address, size, code) {
+      prepare(address, size);
+      var result;
+      try {
+        result = patchCode(address, size, code);
+      } catch (e) {
+        // installLaunchTimeoutRemovalInstrumentation() can throw
+        // "Error: invalid address" here on stock Frida as well. That is
+        // harmless while KPM is absent, but calling PROTECT for an
+        // unpatched page makes the kernel text-shadow path run in
+        // system_server and has triggered watchdog/abort on Android 14.
+        // Failed patches must not reach protectDirty(). Keep the wrapper
+        // installed, but let the Java bridge continue initializing: this
+        // particular hook is optional and otherwise aborts the whole bridge
+        // before any real libart patch can be protected.
+        if (String(e).indexOf('invalid address') !== -1) {
+          console.log('[ts] skip invalid patch ' + address);
+          dirty.clear();
+          return;
+        }
+        dirty.clear();
+        throw e;
+      }
+      addPcRange(address, size);
+      protectDirty();
+      return result;
+    }
+  });
+
+  globalThis.Interceptor = interceptorWrapper;
+  globalThis.Memory = memoryWrapper;
+  console.log('[ts] wrapper installed');
 })();
 /* scllqk-text-shadow-end */
 """
