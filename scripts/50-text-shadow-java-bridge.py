@@ -579,7 +579,8 @@ def drop_stale_runtime(files):
 
 def check_one(path: Path):
     src = path.read_text(encoding="utf-8")
-    for needle in (MARK_BEGIN, MARK_END, "0x57580006", "0x57580008", "Interceptor.attach", "Memory.patchCode"):
+    for needle in (MARK_BEGIN, MARK_END, "0x57580006", "0x57580008",
+                   "globalThis.Interceptor", "patchCode: function"):
         if needle not in src:
             sys.exit(f"✗ {path} 缺少 {needle}")
     subprocess.run(["node", "--check", str(path)], check=True)
