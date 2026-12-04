@@ -130,17 +130,36 @@ PRELUDE = r"""
     }
   }
 
+  var mmapFn = null;
   function ensureOriginal(page) {
     var key = page.toString();
     var buf = originals.get(key);
     if (buf !== undefined) {
       return buf;
     }
-    var raw = Memory.alloc(SLOT * 2);
-    var off = (SLOT - (raw.toInt32() & (SLOT - 1))) & (SLOT - 1);
-    buf = raw.add(off);
+    // Memory.alloc() inside the preloaded internal agent has produced a
+    // pointer that was not present in the target mm on Android 14. Use a
+    // real anonymous mmap here so the clean page is always page-aligned and
+    // resident before KPM's copy_user_page() walks its PTE.
+    if (mmapFn === null) {
+      var mmapPtr = Module.getExportByName(null, 'mmap');
+      if (mmapPtr !== null) {
+        mmapFn = new NativeFunction(mmapPtr, 'pointer',
+          ['pointer', 'ulong', 'int', 'int', 'int', 'int64']);
+      }
+    }
+    if (mmapFn !== null) {
+      buf = mmapFn(ptr(0), SLOT, 3, 34, -1, 0);
+      if (buf.isNull() || buf.equals(ptr('-1'))) {
+        throw new Error('[ts] mmap clean page failed');
+      }
+    } else {
+      var raw = Memory.alloc(SLOT * 2);
+      var off = (SLOT - (raw.toInt32() & (SLOT - 1))) & (SLOT - 1);
+      buf = raw.add(off);
+    }
     Memory.copy(buf, page, SLOT);
-    console.log('[ts] clean page pid=' + Process.id + ' raw=' + raw + ' buf=' + buf + ' range=' + (Process.findRangeByAddress(buf) ? Process.findRangeByAddress(buf).protection : 'none'));
+    console.log('[ts] clean page pid=' + Process.id + ' buf=' + buf + ' range=' + (Process.findRangeByAddress(buf) ? Process.findRangeByAddress(buf).protection : 'none'));
     originals.set(key, buf);
     return buf;
   }
