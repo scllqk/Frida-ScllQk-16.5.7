@@ -261,6 +261,70 @@ PRELUDE = r"""
     return false;
   }
 
+  function readU32(bytes, off) {
+    return (bytes[off] |
+            (bytes[off + 1] << 8) |
+            (bytes[off + 2] << 16) |
+            (bytes[off + 3] << 24)) >>> 0;
+  }
+
+  function writeU32(bytes, off, value) {
+    bytes[off] = value & 0xff;
+    bytes[off + 1] = (value >>> 8) & 0xff;
+    bytes[off + 2] = (value >>> 16) & 0xff;
+    bytes[off + 3] = (value >>> 24) & 0xff;
+  }
+
+  /*
+   * Frida's arm64 inline patch can be:
+   *   ldr x16, [pc, #8]
+   *   br  x16
+   *   .dword trampoline
+   * The literal is a data read from the same KPM shadow page.  In an
+   * execute-only shadow that read faults to original, then the next
+   * instruction fetch faults back to shadow, repeatedly (livelock).
+   * Replace it with movz/movk/movk/br, also exactly 16 bytes and with no
+   * same-page data access.  This is the Java bridge path; the native
+   * Interceptor path is fixed in scripts/52.
+   */
+  function rewriteLiteralRedirect(code, size) {
+    if (!(code instanceof ArrayBuffer) || size < 16) {
+      return code;
+    }
+    var src = new Uint8Array(code);
+    if (src.length < 16) {
+      return code;
+    }
+    var ldr = readU32(src, 0);
+    var br = readU32(src, 4);
+    if ((ldr & 0xff000000) !== 0x58000000) {
+      return code;
+    }
+    var rt = ldr & 31;
+    var literalOffset = ((ldr >>> 5) & 0x7ffff) * 4;
+    if (literalOffset + 8 > src.length) {
+      return code;
+    }
+    if ((br & 0xfffffc1f) !== 0xd61f0000 || ((br >>> 5) & 31) !== rt) {
+      return code;
+    }
+    var lo = readU32(src, literalOffset);
+    var hi = readU32(src, literalOffset + 4);
+    var target = hi * 4294967296 + lo;
+    if (target >= 0x1000000000000) {
+      return code;
+    }
+    var out = new Uint8Array(src);
+    var bits16 = Math.floor(target / 0x10000) & 0xffff;
+    var bits32 = Math.floor(target / 0x100000000) & 0xffff;
+    writeU32(out, 0, (0xd2800000 | ((target & 0xffff) << 5) | rt) >>> 0);
+    writeU32(out, 4, (0xf2a00000 | (bits16 << 5) | rt) >>> 0);
+    writeU32(out, 8, (0xf2c00000 | (bits32 << 5) | rt) >>> 0);
+    writeU32(out, 12, (0xd61f0000 | (rt << 5)) >>> 0);
+    debugNote('[ts] rewrite literal redirect');
+    return out.buffer;
+  }
+
   function protectDirty() {
     if (disabled) {
       return;
@@ -450,9 +514,16 @@ PRELUDE = r"""
   var memoryWrapper = cloneGlobal(originalMemory, {
     patchCode: function (address, size, code) {
       prepare(address, size);
+      var patchedCode = code;
+      try {
+        patchedCode = rewriteLiteralRedirect(code, size);
+      } catch (e) {
+        // Rewriting is an optimization for KPM shadow pages; never break a
+        // normal patch if the buffer is not the expected shape.
+      }
       var result;
       try {
-        result = patchCode(address, size, code);
+        result = patchCode(address, size, patchedCode);
       } catch (e) {
         // installLaunchTimeoutRemovalInstrumentation() can throw
         // "Error: invalid address" here on stock Frida as well. That is
