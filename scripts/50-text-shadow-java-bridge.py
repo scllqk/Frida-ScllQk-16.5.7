@@ -449,12 +449,12 @@ PRELUDE = r"""
       try {
         addr = ptr(target.toString());
       } catch (e) {
-        return attach(target, callbacks, data);
+        return originalInterceptor.attach(target, callbacks, data);
       }
       prepare(addr, 16);
       var result;
       try {
-        result = attach(target, callbacks, data);
+        result = originalInterceptor.attach(target, callbacks, data);
       } catch (e) {
         dirty.clear();
         throw e;
@@ -467,12 +467,12 @@ PRELUDE = r"""
       try {
         addr = ptr(target.toString());
       } catch (e) {
-        return replace(target, replacement, data);
+        return originalInterceptor.replace(target, replacement, data);
       }
       prepare(addr, 16);
       var result;
       try {
-        result = replace(target, replacement, data);
+        result = originalInterceptor.replace(target, replacement, data);
       } catch (e) {
         dirty.clear();
         throw e;
@@ -481,12 +481,12 @@ PRELUDE = r"""
       return result;
     },
     flush: function () {
-      var result = flush();
+      var result = originalInterceptor.flush();
       flushDirty();
       return result;
     },
     detachAll: function () {
-      var result = detachAll();
+      var result = originalInterceptor.detachAll();
       try {
         active.forEach(function (key) {
           releasePage(ptr(key));
@@ -505,7 +505,7 @@ PRELUDE = r"""
       prepare(address, size);
       var result;
       try {
-        result = patchCode(address, size, code);
+        result = originalMemory.patchCode(address, size, code);
       } catch (e) {
         dirty.clear();
         throw e;
