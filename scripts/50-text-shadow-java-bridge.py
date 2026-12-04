@@ -47,21 +47,25 @@ PRELUDE = r"""
   // Java bridge there, and this wrapper is only needed in the target app;
   // installing it in Android 14's system_server has caused
   // Signal Catcher/watchdog abort even when the KPM is not loaded.
+  function note(msg) {
+    try { send({ ts: msg, pid: Process.id }); } catch (e) {}
+  }
+
   try {
     var cmdline = File.readAllText('/proc/self/cmdline');
     if (cmdline.indexOf('system_server') !== -1 ||
         cmdline.indexOf('zygote') !== -1) {
-      try { console.log('[ts] skip preloaded pid=' + Process.id); } catch (e) {}
+      note('skip preloaded');
       return;
     }
   } catch (e) {
     // Cannot read /proc/self/cmdline: fail closed. Installing in an
     // unknown preloaded process is worse than losing the wrapper.
-    try { console.log('[ts] skip unknown pid=' + Process.id); } catch (e) {}
+    note('skip unknown');
     return;
   }
   globalThis.__scllqkTextShadowInstalled = true;
-  try { console.log('[ts] install pid=' + Process.id + ' cmd=' + cmdline.slice(0, 64)); } catch (e) {}
+  note('install cmd=' + cmdline.slice(0, 64));
 
   var SLOT = 4096;
   var PAGE_MASK = ptr('0xfffffffffffff000');
@@ -203,7 +207,7 @@ PRELUDE = r"""
         }
         if (ok) {
           active.add(key);
-          try { console.log('[ts] protect ' + key + ' pcs=' + list.length); } catch (e) {}
+          note('protect ' + key + ' pcs=' + list.length);
         } else {
           disabled = true;
           if (!warned) {
