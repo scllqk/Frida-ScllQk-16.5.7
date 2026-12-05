@@ -816,13 +816,12 @@
 				__PROC_PROMISE__<uint> spawn_request;
 				bool matched = spawn_requests.unset (hello.package_name, out spawn_request);
 				if (!matched) {
-					foreach (var process_name in spawn_requests.keys.to_array ()) {
-						if (process_has_pid (process_name, hello.pid)) {
-							diag ("hello: pid match %s -> %s".printf (hello.package_name, process_name));
-							spawn_requests.unset (process_name, out spawn_request);
-							matched = true;
-							break;
-						}
+					var pending = spawn_requests.keys.to_array ();
+					if (pending.length == 1) {
+						var process_name = pending[0];
+						diag ("hello: pending match %s -> %s".printf (hello.package_name, process_name));
+						spawn_requests.unset (process_name, out spawn_request);
+						matched = true;
 					}
 				}
 				if (matched) {
