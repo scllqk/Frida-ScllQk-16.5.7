@@ -20,12 +20,48 @@
 		private bool spawn_gating_enabled = false;
 		private Gee.HashMap<string, __PROC_PROMISE__<uint>> spawn_requests = new Gee.HashMap<string, __PROC_PROMISE__<uint>> ();
 		private Gee.HashMap<uint, HostSpawnInfo?> pending_spawn = new Gee.HashMap<uint, HostSpawnInfo?> ();
+		private SpawnGatingWatchdog watchdog = new SpawnGatingWatchdog ();
 
 		public RoboLauncher (LinuxHostSession host_session, Cancellable io_cancellable) {
 			Object (
 				host_session: host_session,
 				io_cancellable: io_cancellable
 			);
+			watchdog.expired.connect (on_watchdog_expired);
+		}
+
+		private void on_watchdog_expired () {
+			diag ("watchdog: expired");
+			disable_spawn_gating.begin (io_cancellable);
+		}
+
+		private class SpawnGatingWatchdog : Object {
+			public signal void expired ();
+
+			private Gee.HashMap<uint, uint> timers = new Gee.HashMap<uint, uint> ();
+
+			public void arm (uint pid) {
+				cancel (pid);
+
+				var source = Timeout.add_seconds (30, () => {
+					timers.unset (pid);
+					expired ();
+					return false;
+				});
+				timers[pid] = source;
+			}
+
+			public void cancel (uint pid) {
+				uint source;
+				if (timers.unset (pid, out source))
+					Source.remove (source);
+			}
+
+			public void clear () {
+				foreach (var source in timers.values)
+					Source.remove (source);
+				timers.clear ();
+			}
 		}
 
 		private static void diag (string message) {
@@ -44,6 +80,8 @@
 		}
 
 		public async void close (Cancellable? cancellable) throws IOError {
+			watchdog.clear ();
+
 			foreach (var request in spawn_requests.values.to_array ())
 				request.reject (new Error.INVALID_OPERATION ("Cancelled by shutdown"));
 			spawn_requests.clear ();
@@ -77,6 +115,7 @@
 
 		public async void disable_spawn_gating (Cancellable? cancellable) throws Error, IOError {
 			spawn_gating_enabled = false;
+			watchdog.clear ();
 
 			var pending = pending_spawn.values.to_array ();
 			pending_spawn.clear ();
@@ -172,8 +211,10 @@
 			connection.resume.begin (io_cancellable);
 
 			HostSpawnInfo? info;
-			if (pending_spawn.unset (pid, out info))
+			if (pending_spawn.unset (pid, out info)) {
+				watchdog.cancel (pid);
 				spawn_removed (info);
+			}
 
 			return true;
 		}
@@ -222,11 +263,21 @@
 							diag ("ensure: injected pid=" + pid.to_string ());
 						} catch (Error e) {
 							diag ("ensure: inject error pid=" + pid.to_string () + ": " + e.message);
+							if (is_transient_usap_patch_failure (process_name, e)) {
+								diag ("ensure: skip transient usap failure " + process_name);
+								continue;
+							}
 							throw e;
 						}
 					}
 				}
 			}
+		}
+
+		private static bool is_transient_usap_patch_failure (string process_name, Error error) {
+			return process_name.has_prefix ("usap") &&
+				error is Error.NOT_SUPPORTED &&
+				error.message == "Unable to locate android.os.Process.setArgV0() slot; please file a bug";
 		}
 
 		private async void inject_zymbiote (uint pid, Cancellable? cancellable) throws Error, IOError {
@@ -561,6 +612,7 @@
 				"boot.art" in path ||
 				"boot-framework.art" in path ||
 				"boot-framework-adservices.art" in path ||
+				"boot-image-methods.art" in path ||
 				"dalvik-LinearAlloc" in path ||
 				"dalvik-zygote space" in path ||
 				"dalvik-non moving space" in path;
@@ -924,6 +976,7 @@
 				} else if (spawn_gating_enabled) {
 					var spawn_info = HostSpawnInfo (hello.pid, hello.package_name);
 					pending_spawn[hello.pid] = spawn_info;
+					watchdog.arm (hello.pid);
 					spawn_added (spawn_info);
 					needs_resume = true;
 				}
