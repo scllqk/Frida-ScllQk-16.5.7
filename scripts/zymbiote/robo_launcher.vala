@@ -265,6 +265,8 @@
 			diag ("prepare: maps count=" + maps.size.to_string ());
 
 			ZMapEntry? app_process = null;
+			ZMapEntry? libstagefright = null;
+			ZMapEntry? libmedia = null;
 			ZMapEntry? libc_map = null;
 			ZMapEntry? runtime_map = null;
 			var heaps = new Gee.ArrayList<ZHeap> ();
@@ -273,6 +275,12 @@
 				if (m.executable && m.path.has_prefix ("/system/bin/app_process")) {
 					if (app_process == null)
 						app_process = m;
+				} else if (m.executable && m.path.has_suffix ("/libstagefright.so")) {
+					if (libstagefright == null)
+						libstagefright = m;
+				} else if (m.executable && m.path.has_suffix ("/libmedia.so")) {
+					if (libmedia == null)
+						libmedia = m;
 				} else if (m.path.has_suffix ("/libc.so")) {
 					if (libc_map == null)
 						libc_map = m;
@@ -284,7 +292,8 @@
 				}
 			}
 
-			if (app_process == null)
+			var payload_map = libstagefright ?? libmedia ?? app_process;
+			if (payload_map == null)
 				throw new Error.NOT_SUPPORTED ("Unable to pick a payload base");
 			if (libc_map == null)
 				throw new Error.NOT_SUPPORTED ("Unable to detect libc.so path");
@@ -293,7 +302,7 @@
 			if (heaps.is_empty)
 				throw new Error.NOT_SUPPORTED ("Unable to detect any VM heap candidates");
 
-			uint64 payload_base = app_process.end - Gum.query_page_size ();
+			uint64 payload_base = payload_map.end - Gum.query_page_size ();
 
 			Gum.ElfModule libc;
 			try {
