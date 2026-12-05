@@ -10,6 +10,7 @@ This is intentionally a *small* first cut:
 The generated payload itself is produced by scripts/53-build-zymbiote.sh.
 """
 import argparse
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -49,14 +50,25 @@ print("  [ok] copied zymbiote.c / zymbiote.lds")
 # 2. Replace the old ZygoteAgent-based RoboLauncher with the Zymbiote launcher.
 source = HOST_SESSION.read_text(encoding="utf-8")
 start_marker = "\tprivate class RoboLauncher : Object {"
-end_marker = "\tprivate class SystemServerAgent : InternalAgent {"
 start = source.find(start_marker)
-end = source.find(end_marker)
-if start == -1 or end == -1 or end <= start:
-    sys.exit("[FAIL] cannot locate RoboLauncher/SystemServerAgent block")
+if start == -1:
+    sys.exit("[FAIL] cannot locate RoboLauncher block")
+
+# The old RoboLauncher owns ZygoteAgent as a nested class.  SystemServerAgent
+# is renamed by scripts/10-source-mod.py, so locate its declaration *after*
+# ZygoteAgent by shape, not by its randomized name.
+zygote_marker = "\tprivate class ZygoteAgent : InternalAgent {"
+zygote_start = source.find(zygote_marker, start)
+if zygote_start == -1:
+    sys.exit("[FAIL] cannot locate ZygoteAgent block")
+
+system_agent_re = re.search(r"\n\tprivate class [A-Za-z0-9_]+ : InternalAgent \{", source[zygote_start:])
+if system_agent_re is None:
+    sys.exit("[FAIL] cannot locate SystemServerAgent boundary")
+end = zygote_start + system_agent_re.start() + 1
 class_text = ROBO.read_text(encoding="utf-8")
 source = source[:start] + class_text + source[end:]
-print("  [ok] replaced RoboLauncher with Zymbiote launcher")
+print("  [ok] replaced RoboLauncher/ZygoteAgent with Zymbiote launcher")
 
 # 3. Let resume() release the Zymbiote child instead of using helper.resume().
 old_resume = """\t\tprotected override async void perform_resume (uint pid, Cancellable? cancellable) throws Error, IOError {
