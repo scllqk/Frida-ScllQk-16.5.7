@@ -492,7 +492,7 @@
 			return new ProcessMemory (pid);
 		}
 
-		public async void wait_until_stopped (uint pid, Cancellable? cancellable) throws Error, IOError {
+		public static async void wait_until_stopped (uint pid, Cancellable? cancellable) throws Error, IOError {
 			var main_context = MainContext.get_thread_default ();
 
 			bool timed_out = false;
@@ -533,7 +533,7 @@
 				throw new Error.TIMED_OUT ("Unexpectedly timed out while waiting for process with PID %u to stop", pid);
 		}
 
-		private bool is_process_stopped (uint pid) throws Error {
+		public static bool is_process_stopped (uint pid) throws Error {
 			string contents;
 			size_t length;
 			try {
