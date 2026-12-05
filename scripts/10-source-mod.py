@@ -111,16 +111,16 @@ sub(CORE / "lib" / "agent" / "meson.build",
 
 sub(CORE / "lib" / "agent" / "frida-agent.version",
     "    JNI_OnLoad;",
-    "    JNI_OnLoad;\n    frida_agent_hide_soinfo;\n    frida_agent_unhide_soinfo;",
+    "    JNI_OnLoad;\n    agent_soinfo_hide;\n    agent_soinfo_unhide;",
     label="agent version hide/unhide export")
 
 agent_vala = CORE / "lib" / "agent" / "agent.vala"
 sub(agent_vala,
     "namespace Frida.Agent {",
     """namespace Frida.Agent {
-\t[CCode (cname = "frida_agent_hide_soinfo", cheader_filename = "hide_soinfo.h")]
+\t[CCode (cname = "agent_soinfo_hide", cheader_filename = "hide_soinfo.h")]
 \tprivate extern static void hide_agent_soinfo ();
-\t[CCode (cname = "frida_agent_unhide_soinfo", cheader_filename = "hide_soinfo.h")]
+\t[CCode (cname = "agent_soinfo_unhide", cheader_filename = "hide_soinfo.h")]
 \tprivate extern static void unhide_agent_soinfo ();""",
     label="agent.vala hide/unhide declarations")
 

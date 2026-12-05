@@ -538,14 +538,14 @@ int unhide_from_solist(void) {
 
 __attribute__((visibility("default")))
 void
-frida_agent_hide_soinfo (void)
+agent_soinfo_hide (void)
 {
     hide_from_solist ();
 }
 
 __attribute__((visibility("default")))
 void
-frida_agent_unhide_soinfo (void)
+agent_soinfo_unhide (void)
 {
     unhide_from_solist ();
 }
