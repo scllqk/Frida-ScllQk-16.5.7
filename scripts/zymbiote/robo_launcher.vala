@@ -372,6 +372,7 @@
 			write_pointer_at (payload, cursor, art_method_slot);
 			cursor += 8;
 			write_pointer_at (payload, cursor, set_argv0_address);
+			cursor += 8;
 
 			string[] wanted = { "socket", "connect", "__errno", "getpid", "getppid", "sendmsg", "recv", "close", "raise" };
 			var index_of = new Gee.HashMap<string, int> ();
