@@ -5,10 +5,15 @@
 ```
 adb push out/scllqk-server /data/local/tmp/syshelperd
 adb shell 'su -c "chmod 755 /data/local/tmp/syshelperd"'
-adb shell 'su -c "nohup /data/local/tmp/syshelperd -l 0.0.0.0:33333 &"'
+adb shell 'su -c "nohup /data/local/tmp/syshelperd -P -l 0.0.0.0:33333 &"'
 adb forward tcp:33333 tcp:33333
 ```
 
+- **必须带 `-P`（`--disable-preload`）**：2026-12-05 日照银行 A/B 实测，不带 `-P` 时
+  server 启动/attach 会把 agent 预加载进 zygote，`zygote-maps` 多出 189 行，包含
+  libc / libselinux / libandroid_runtime 的 `rwxp` 拆分和 `/memfd:<agent>`；带 `-P`
+  时 zygote 前后 4089 行完全一致（added=0, removed=0）。不带 `-P` 会污染所有从
+  zygote fork 的 App，后续 KPM 过滤无法区分继承物和 App 自产特征。
 - **helper/agent 不需要单独部署** —— HAVE_EMBEDDED_ASSETS 下 helper 是编译时打进
   server 的内嵌资源，运行时 memfd 加载（实测：独立 helper 改名删除后 spawn 照常工作；
   `/proc/<pid>/fd` 可见 `memfd:scllqk-helper-32 (deleted)` 等内嵌提取）

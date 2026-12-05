@@ -49,10 +49,11 @@ gh api -H "Accept: application/octet-stream" \
   repos/scllqk/Frida-ScllQk-16.5.7/releases/assets/$ID > scllqk-server
 
 # 部署 + 验收：文件名用本次 identity 的随机词根，不用固定名
+# -P 必带：禁用 preload，避免 agent 预加载进 zygote 后污染所有 App
 NAME=$(python3 -c 'import json;print(json.load(open("build-identity.json"))["roots"]["helper"])')
 adb push scllqk-server /data/local/tmp/$NAME
 adb shell "su -c 'chmod 755 /data/local/tmp/$NAME'"
-adb shell "su -c 'nohup /data/local/tmp/$NAME -l 0.0.0.0:33333 >/dev/null 2>&1 &'"
+adb shell "su -c 'nohup /data/local/tmp/$NAME -P -l 0.0.0.0:33333 >/dev/null 2>&1 &'"
 adb forward tcp:33333 tcp:33333
 python3 scripts/40-verify-real-device.py 127.0.0.1:33333 com.android.settings
 ```

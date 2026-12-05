@@ -74,7 +74,7 @@ adb shell su -c 'mkdir -p /data/adb/modules/frida_sepolicy && \
 adb reboot
 
 # 3. 验证
-adb shell su -c '/data/local/tmp/scllqk-server -l 0.0.0.0:33333 &'
+adb shell su -c '/data/local/tmp/scllqk-server -P -l 0.0.0.0:33333 &'
 adb shell su -c 'grep -c memfd /proc/$(pidof scllqk-server)/maps'   # 应 > 0
 frida-ps -H 127.0.0.1:33333
 ```
