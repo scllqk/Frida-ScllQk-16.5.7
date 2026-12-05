@@ -331,7 +331,7 @@
 
 			uint64 art_method_slot = 0;
 			foreach (var heap in heaps) {
-				art_method_slot = find_pointer_in_heap (heap, original_ptr, process_memory);
+				art_method_slot = find_art_method_slot_in_heap (heap, original_ptr, process_memory, maps);
 				if (art_method_slot != 0)
 					break;
 			}
@@ -469,7 +469,7 @@
 				data[offset + i] = (uint8) ((value >> (i * 8)) & 0xff);
 		}
 
-		private static uint64 find_pointer_in_heap (ZHeap heap, uint8[] needle, ProcessMemory process_memory) throws Error, IOError {
+		private static uint64 find_art_method_slot_in_heap (ZHeap heap, uint8[] needle, ProcessMemory process_memory, Gee.List<ZMapEntry> maps) throws Error, IOError {
 			uint64 chunk_size = 4 * 1024 * 1024;
 			uint64 offset = 0;
 			while (offset < heap.size) {
@@ -478,12 +478,53 @@
 				if (want > remaining)
 					want = remaining;
 				var data = process_memory.read (heap.base_address + offset, (int) want);
-				var index = find_bytes (data, needle);
-				if (index != -1)
-					return heap.base_address + offset + (uint64) index;
+				int pos = 0;
+				while (pos <= data.length - needle.length) {
+					int index = find_bytes_from (data, needle, pos);
+					if (index == -1)
+						break;
+					uint64 slot = heap.base_address + offset + (uint64) index;
+					if (slot + 16 <= heap.base_address + heap.size) {
+						var entry_bytes = process_memory.read (slot + 8, 8);
+						uint64 entry = decode_pointer (entry_bytes, 0);
+						if (is_executable_address (entry, maps))
+							return slot;
+					}
+					pos = index + 1;
+				}
 				offset += chunk_size;
 			}
 			return 0;
+		}
+
+		private static int find_bytes_from (uint8[] haystack, uint8[] needle, int start) {
+			for (int i = start; i <= haystack.length - needle.length; i++) {
+				bool match = true;
+				for (int j = 0; j != needle.length; j++) {
+					if (haystack[i + j] != needle[j]) {
+						match = false;
+						break;
+					}
+				}
+				if (match)
+					return i;
+			}
+			return -1;
+		}
+
+		private static uint64 decode_pointer (uint8[] data, int offset) {
+			uint64 value = 0;
+			for (int i = 0; i != 8; i++)
+				value |= ((uint64) data[offset + i]) << (i * 8);
+			return value;
+		}
+
+		private static bool is_executable_address (uint64 address, Gee.List<ZMapEntry> maps) {
+			foreach (var m in maps) {
+				if (m.executable && address >= m.start && address < m.end)
+					return true;
+			}
+			return false;
 		}
 
 		private static int find_bytes (uint8[] haystack, uint8[] needle) {
