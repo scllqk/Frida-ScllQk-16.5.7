@@ -684,6 +684,7 @@
 
 			public async void resume (Cancellable? cancellable) throws Error, IOError {
 				try {
+					diag ("resume: ack pid=" + (hello != null ? hello.pid.to_string () : "?"));
 					uint8 ack[1] = { 0x42 };
 					yield connection.get_output_stream ().write_async (ack, Priority.DEFAULT, cancellable);
 
@@ -717,13 +718,16 @@
 			var listener = new SocketListener ();
 			try {
 				listener.add_socket (server_socket, null);
+				diag ("accept: listening");
 
 				while (true) {
 					var raw_connection = (UnixConnection) yield listener.accept_async (io_cancellable);
+					diag ("accept: got connection");
 					var connection = new ZymbioteConnection (raw_connection);
 					handle_zymbiote_connection.begin (connection);
 				}
 			} catch (GLib.Error e) {
+				diag ("accept: error " + e.message);
 			} finally {
 				listener.close ();
 			}
@@ -731,7 +735,9 @@
 
 		private async void handle_zymbiote_connection (ZymbioteConnection connection) {
 			try {
+				diag ("hello: reading");
 				var hello = yield connection.read_hello (io_cancellable);
+				diag ("hello: pid=%u ppid=%u pkg=%s".printf (hello.pid, hello.ppid, hello.package_name));
 
 				connection.patches_to_revert = zymbiote_patches[hello.ppid];
 
@@ -753,6 +759,7 @@
 				else
 					connection.resume.begin (io_cancellable);
 			} catch (GLib.Error e) {
+				diag ("hello: error " + e.message);
 			}
 		}
 	}
