@@ -89,6 +89,9 @@ jobs:
       - name: Rename meson refs
         run: python3 scripts/15-rename-meson-refs.py src/frida-mod
 
+      - name: Backport Zymbiote spawn path (17.6.2)
+        run: python3 scripts/53-backport-zymbiote.py src/frida-mod
+
       - name: Install build deps (python3.11 + node20)
         run: |
           set -e
@@ -110,6 +113,9 @@ jobs:
           wget -q https://dl.google.com/android/repository/android-ndk-r25c-linux.zip
           unzip -q android-ndk-r25c-linux.zip -d "$HOME"
           echo "ANDROID_NDK_ROOT=$HOME/android-ndk-r25c" >> "$GITHUB_ENV"
+
+      - name: Build embedded Zymbiote payload
+        run: bash scripts/53-build-zymbiote.sh
 
       - name: Build (native)
         run: bash scripts/20-build-native.sh "${{ inputs.target_host || 'android-arm64' }}"
