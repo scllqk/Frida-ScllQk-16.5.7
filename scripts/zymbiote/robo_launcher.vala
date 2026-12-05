@@ -765,6 +765,21 @@
 			}
 		}
 
+		private static bool process_has_pid (string process_name, uint pid) {
+			try {
+				string output;
+				Process.spawn_command_line_sync ("pidof " + process_name, out output);
+				foreach (var part in output.strip ().split (" ")) {
+					if (part.length == 0)
+						continue;
+					if (uint.parse (part) == pid)
+						return true;
+				}
+			} catch (GLib.Error e) {
+			}
+			return false;
+		}
+
 		private async void handle_zymbiote_connections (Socket server_socket) {
 			var listener = new SocketListener ();
 			try {
@@ -795,7 +810,18 @@
 				bool needs_resume = false;
 
 				__PROC_PROMISE__<uint> spawn_request;
-				if (spawn_requests.unset (hello.package_name, out spawn_request)) {
+				bool matched = spawn_requests.unset (hello.package_name, out spawn_request);
+				if (!matched) {
+					foreach (var process_name in spawn_requests.keys.to_array ()) {
+						if (process_has_pid (process_name, hello.pid)) {
+							diag ("hello: pid match %s -> %s".printf (hello.package_name, process_name));
+							spawn_requests.unset (process_name, out spawn_request);
+							matched = true;
+							break;
+						}
+					}
+				}
+				if (matched) {
 					spawn_request.resolve (hello.pid);
 					needs_resume = true;
 				} else if (spawn_gating_enabled) {
