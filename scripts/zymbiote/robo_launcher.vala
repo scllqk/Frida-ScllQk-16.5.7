@@ -170,7 +170,7 @@
 			if (server_name != null)
 				return;
 
-			string name = "/frida-zymbiote-" + Uuid.string_random ().replace ("-", "");
+			string name = "/zzmb-zymbiote-" + Uuid.string_random ().replace ("-", "");
 			var address = new UnixSocketAddress.with_type (name, -1, UnixSocketAddressType.ABSTRACT);
 
 			try {
@@ -304,7 +304,7 @@
 			for (int i = 0; i != payload_template.length; i++)
 				payload[i] = payload_template[i];
 
-			var magic = "/frida-zymbiote-00000000000000000000000000000000".data;
+			var magic = "/zzmb-zymbiote-00000000000000000000000000000000".data;
 			var data_offset = find_bytes (payload, magic);
 			if (data_offset == -1) {
 				process_memory.close ();

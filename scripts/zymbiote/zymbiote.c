@@ -27,7 +27,7 @@ struct _FridaApi
 
 static volatile const FridaApi frida =
 {
-  .name = "/frida-zymbiote-00000000000000000000000000000000",
+  .name = "/zzmb-zymbiote-00000000000000000000000000000000",
 };
 
 static int frida_stop_and_return (JNIEnv * env, jobject clazz, jstring name);
