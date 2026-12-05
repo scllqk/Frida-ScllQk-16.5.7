@@ -26,6 +26,7 @@ D-Bus 地址 / socket 前缀 / HTTP UA / SONAME / 入口符号 / Java 匿名类�
 import argparse
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -63,6 +64,7 @@ GUM = TREE / "subprojects" / "frida-gum"
 changed = []
 
 
+
 def sub(path: Path, old: str, new: str, count: int = -1, label: str = ""):
     """精确子串替换；count=-1 全部替换。替换次数 0 次即报错退出（防路径漂移）。"""
     s = path.read_text(encoding="utf-8")
@@ -85,6 +87,63 @@ def regex_sub(path: Path, pattern: str, new: str, expect: int, label: str):
     path.write_text(s2, encoding="utf-8")
     changed.append((label, str(path.relative_to(TREE)), n))
     print(f"  [ok] {label:<44} x{n}  {path.relative_to(TREE)}")
+
+
+# ---------------------------------------------------------------------------
+# P2: hide the agent's own soinfo from the linker's solist and _r_debug link_map.
+# Kept on a separate branch; the constructor is opt-in via ENABLE_HIDE_SOINFO.
+print("==> [0/13] hide_soinfo prototype")
+hide_src = Path(__file__).resolve().parent / "zymbiote" / "hide_soinfo.c"
+if not hide_src.exists():
+    sys.exit(f"[FAIL] missing {hide_src}")
+shutil.copyfile(hide_src, CORE / "lib" / "agent" / "hide_soinfo.c")
+changed.append(("copy hide_soinfo.c", "subprojects/frida-core/lib/agent/hide_soinfo.c", 1))
+print("  [ok] copy hide_soinfo.c")
+
+sub(CORE / "lib" / "agent" / "meson.build",
+    "  'agent-glue.c',",
+    "  'agent-glue.c',\n  'hide_soinfo.c',",
+    label="agent meson hide_soinfo source")
+
+sub(CORE / "lib" / "agent" / "meson.build",
+    "  c_args: frida_component_cflags,",
+    "  c_args: frida_component_cflags + ['-DENABLE_HIDE_SOINFO'],",
+    label="agent meson hide_soinfo define")
+
+sub(CORE / "lib" / "agent" / "frida-agent.version",
+    "    JNI_OnLoad;",
+    "    JNI_OnLoad;\n    unhide_from_solist;",
+    label="agent version unhide export")
+
+container = CORE / "src" / "agent-container.vala"
+T = "\t"
+old_delegate = f'''{T}{T}[CCode (has_target = false)]
+{T}{T}private delegate void AgentMainFunc (string data, ref UnloadPolicy unload_policy, void * injector_state);
+'''
+new_delegate = f'''{T}{T}[CCode (has_target = false)]
+{T}{T}private delegate void AgentMainFunc (string data, ref UnloadPolicy unload_policy, void * injector_state);
+{T}{T}[CCode (has_target = false)]
+{T}{T}private delegate int UnhideFunc ();
+'''
+sub(container, old_delegate, new_delegate, label="agent-container unhide delegate")
+
+old_unload = f'''#if !LINUX
+{T}{T}{T}transport = null;
+#endif
+
+{T}{T}{T}module = null;
+'''
+new_unload = f'''#if !LINUX
+{T}{T}{T}transport = null;
+#endif
+
+{T}{T}{T}void * unhide_symbol;
+{T}{T}{T}if (module != null && module.symbol ("unhide_from_solist", out unhide_symbol))
+{T}{T}{T}{T}((UnhideFunc) unhide_symbol) ();
+
+{T}{T}{T}module = null;
+'''
+sub(container, old_unload, new_unload, label="agent-container unhide before unload")
 
 
 print(f"==> 身份词根（seed={IDENT['seed']}）")
