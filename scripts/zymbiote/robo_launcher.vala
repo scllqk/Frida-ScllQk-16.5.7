@@ -767,8 +767,11 @@
 
 		private static bool process_has_pid (string process_name, uint pid) {
 			try {
+				string[] argv = { "/system/bin/pidof", process_name };
 				string output;
-				GLib.Process.spawn_command_line_sync ("pidof " + process_name, out output);
+				string errors;
+				int status;
+				GLib.Process.spawn_sync (null, argv, null, 0, null, out output, out errors, out status);
 				foreach (var part in output.strip ().split (" ")) {
 					if (part.length == 0)
 						continue;
@@ -776,6 +779,7 @@
 						return true;
 				}
 			} catch (GLib.Error e) {
+				diag ("pidof error: " + e.message);
 			}
 			return false;
 		}
