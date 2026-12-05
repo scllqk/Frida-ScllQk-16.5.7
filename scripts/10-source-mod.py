@@ -91,60 +91,70 @@ def regex_sub(path: Path, pattern: str, new: str, expect: int, label: str):
 
 # ---------------------------------------------------------------------------
 # P2: hide the agent's own soinfo from the linker's solist and _r_debug link_map.
-# Kept on a separate branch; the constructor is opt-in via ENABLE_HIDE_SOINFO.
+# Hide from the agent itself after its DBus connection is ready; unhide at the
+# end of perform_unload(), before the agent library is dlclose()d.
 print("==> [0/13] hide_soinfo prototype")
-hide_src = Path(__file__).resolve().parent / "zymbiote" / "hide_soinfo.c"
-if not hide_src.exists():
-    sys.exit(f"[FAIL] missing {hide_src}")
-shutil.copyfile(hide_src, CORE / "lib" / "agent" / "hide_soinfo.c")
-changed.append(("copy hide_soinfo.c", "subprojects/frida-core/lib/agent/hide_soinfo.c", 1))
-print("  [ok] copy hide_soinfo.c")
+hide_c = Path(__file__).resolve().parent / "zymbiote" / "hide_soinfo.c"
+hide_h = Path(__file__).resolve().parent / "zymbiote" / "hide_soinfo.h"
+for p in (hide_c, hide_h):
+    if not p.exists():
+        sys.exit(f"[FAIL] missing {p}")
+shutil.copyfile(hide_c, CORE / "lib" / "agent" / "hide_soinfo.c")
+shutil.copyfile(hide_h, CORE / "lib" / "agent" / "hide_soinfo.h")
+changed.append(("copy hide_soinfo.c/.h", "subprojects/frida-core/lib/agent/hide_soinfo.c", 1))
+print("  [ok] copy hide_soinfo.c/.h")
 
 sub(CORE / "lib" / "agent" / "meson.build",
     "  'agent-glue.c',",
     "  'agent-glue.c',\n  'hide_soinfo.c',",
     label="agent meson hide_soinfo source")
 
-sub(CORE / "lib" / "agent" / "meson.build",
-    "  c_args: frida_component_cflags,",
-    "  c_args: frida_component_cflags + ['-DENABLE_HIDE_SOINFO'],",
-    label="agent meson hide_soinfo define")
-
 sub(CORE / "lib" / "agent" / "frida-agent.version",
     "    JNI_OnLoad;",
-    "    JNI_OnLoad;\n    unhide_from_solist;",
-    label="agent version unhide export")
+    "    JNI_OnLoad;\n    frida_agent_hide_soinfo;\n    frida_agent_unhide_soinfo;",
+    label="agent version hide/unhide export")
 
-container = CORE / "src" / "agent-container.vala"
-T = "\t"
-old_delegate = f'''{T}{T}[CCode (has_target = false)]
-{T}{T}private delegate void AgentMainFunc (string data, ref UnloadPolicy unload_policy, void * injector_state);
-'''
-new_delegate = f'''{T}{T}[CCode (has_target = false)]
-{T}{T}private delegate void AgentMainFunc (string data, ref UnloadPolicy unload_policy, void * injector_state);
-{T}{T}[CCode (has_target = false)]
-{T}{T}private delegate int UnhideFunc ();
-'''
-sub(container, old_delegate, new_delegate, label="agent-container unhide delegate")
+agent_vala = CORE / "lib" / "agent" / "agent.vala"
+sub(agent_vala,
+    "namespace Frida.Agent {",
+    """namespace Frida.Agent {
+\t[CCode (cname = "frida_agent_hide_soinfo", cheader_filename = "hide_soinfo.h")]
+\tprivate extern static void hide_agent_soinfo ();
+\t[CCode (cname = "frida_agent_unhide_soinfo", cheader_filename = "hide_soinfo.h")]
+\tprivate extern static void unhide_agent_soinfo ();""",
+    label="agent.vala hide/unhide declarations")
 
-old_unload = f'''#if !LINUX
-{T}{T}{T}transport = null;
-#endif
+sub(agent_vala,
+    """\t\t\ttry {
+\t\t\t\tyield setup_connection_with_transport_uri (transport_uri);
+\t\t\t} catch (Error e) {
+\t\t\t\tstart_error = e;
+\t\t\t\tmain_loop.quit ();
+\t\t\t\treturn;
+\t\t\t}
 
-{T}{T}{T}module = null;
-'''
-new_unload = f'''#if !LINUX
-{T}{T}{T}transport = null;
-#endif
+\t\t\tGum.ScriptBackend.get_scheduler ()""",
+    """\t\t\ttry {
+\t\t\t\tyield setup_connection_with_transport_uri (transport_uri);
+\t\t\t} catch (Error e) {
+\t\t\t\tstart_error = e;
+\t\t\t\tmain_loop.quit ();
+\t\t\t\treturn;
+\t\t\t}
 
-{T}{T}{T}void * unhide_symbol = null;
-{T}{T}{T}if (module != null && module.symbol ("unhide_from_solist", out unhide_symbol))
-{T}{T}{T}{T}((UnhideFunc) unhide_symbol) ();
+\t\t\thide_agent_soinfo ();
 
-{T}{T}{T}module = null;
-'''
-sub(container, old_unload, new_unload, label="agent-container unhide before unload")
+\t\t\tGum.ScriptBackend.get_scheduler ()""",
+    label="agent.vala hide after connection")
 
+sub(agent_vala,
+    """\t\t\tif (stop_thread_on_unload) {
+\t\t\t\tschedule_idle (() => {""",
+    """\t\t\tunhide_agent_soinfo ();
+
+\t\t\tif (stop_thread_on_unload) {
+\t\t\t\tschedule_idle (() => {""",
+    label="agent.vala unhide before unload")
 
 print(f"==> 身份词根（seed={IDENT['seed']}）")
 for k, v in sorted(ROOTS.items()):

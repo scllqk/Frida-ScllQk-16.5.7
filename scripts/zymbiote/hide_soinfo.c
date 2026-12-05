@@ -316,26 +316,32 @@ static int derive_next_offset(uint64_t fn_addr) {
     return best_offset;
 }
 
-/* ========== .init_array constructor ========== */
+/* ========== agent-side entry points ========== */
 
 typedef const char *(*get_path_fn)(void *);
 typedef void *(*get_head_fn)(void);
 typedef void (*remove_soinfo_fn)(void *);
 
 /*
- * The current rustFrida injection path uses our in-process ELF linker instead
- * of Android's dlopen(). Such modules are never inserted into linker's soinfo
- * list, so running this as an .init_array constructor is both unnecessary and
- * unsafe on apps with hardened linker/crash instrumentation.
- *
- * Keep the implementation available for explicit diagnostics/experiments, but
- * do not run it automatically unless the build opts in.
+ * Called explicitly by Frida.Agent.Runner after its DBus connection is ready,
+ * not from .init_array: at constructor time the agent's own runtime is not
+ * fully initialized yet.
  */
-#ifdef ENABLE_HIDE_SOINFO
-__attribute__((constructor))
-#endif
 static void hide_from_solist(void) {
     g_hide_result.next_offset = -1;
+
+    /* Do not remove the linker's own/runtime mappings. */
+    {
+        char cmdline[256];
+        FILE * cf = fopen ("/proc/self/cmdline", "rb");
+        if (cf != NULL) {
+            size_t n = fread (cmdline, 1, sizeof (cmdline) - 1, cf);
+            fclose (cf);
+            cmdline[n] = '\0';
+            if (strstr (cmdline, "system_server") != NULL || strstr (cmdline, "zygote") != NULL)
+                FAIL(-11, "refusing to hide in system_server/zygote");
+        }
+    }
 
     /* 1. 定位 linker64 */
     uint64_t linker_base = 0;
@@ -529,11 +535,17 @@ int unhide_from_solist(void) {
 }
 
 
-#ifdef ENABLE_HIDE_SOINFO
-__attribute__((constructor))
-static void
-hide_self (void)
+
+__attribute__((visibility("default")))
+void
+frida_agent_hide_soinfo (void)
 {
     hide_from_solist ();
 }
-#endif
+
+__attribute__((visibility("default")))
+void
+frida_agent_unhide_soinfo (void)
+{
+    unhide_from_solist ();
+}
