@@ -28,6 +28,13 @@
 			);
 		}
 
+		private static void diag (string message) {
+			try {
+				FileUtils.set_contents ("/data/local/tmp/zymdiag", message + "\n", -1);
+			} catch (FileError e) {
+			}
+		}
+
 		public async void preload (Cancellable? cancellable) throws Error, IOError {
 			yield ensure_loaded (cancellable);
 		}
@@ -103,11 +110,19 @@
 
 			var entrypoint = PackageEntrypoint.parse (package, options);
 
-			yield ensure_loaded (cancellable);
+			diag ("spawn: ensure_loaded start");
+			try {
+				yield ensure_loaded (cancellable);
+			} catch (Error e) {
+				diag ("spawn: ensure_loaded error: " + e.message);
+				throw e;
+			}
+			diag ("spawn: ensure_loaded done");
 
 			var system_server_agent = host_session.system_server_agent;
 
 			var process_name = yield system_server_agent.get_process_name (package, entrypoint.uid, cancellable);
+			diag ("spawn: process_name=" + process_name);
 
 			if (spawn_requests.has_key (process_name))
 				throw new Error.INVALID_OPERATION ("Spawn already in progress for the specified package name");
@@ -117,8 +132,11 @@
 
 			uint pid = 0;
 			try {
+				diag ("spawn: stop_package");
 				yield system_server_agent.stop_package (package, entrypoint.uid, cancellable);
+				diag ("spawn: start_package");
 				yield system_server_agent.start_package (package, entrypoint, cancellable);
+				diag ("spawn: start_package returned");
 
 				var timeout = new TimeoutSource.seconds (20);
 				timeout.set_callback (() => {
@@ -170,6 +188,8 @@
 			if (server_name != null)
 				return;
 
+			diag ("ensure: start");
+
 			string name = "/zzmb-zymbiote-" + Uuid.string_random ().replace ("-", "");
 			var address = new UnixSocketAddress.with_type (name, -1, UnixSocketAddressType.ABSTRACT);
 
@@ -181,6 +201,7 @@
 				server_name = name;
 				server_socket = socket;
 
+				diag ("ensure: socket=" + name);
 				handle_zymbiote_connections.begin (socket);
 			} catch (GLib.Error e) {
 				throw new Error.TRANSPORT ("%s", e.message);
@@ -190,25 +211,38 @@
 				var process_name = info.name;
 				if (process_name == "zygote64" || process_name == "usap64") {
 					uint pid = info.pid;
-					if (!zymbiote_patches.has_key (pid))
-						yield inject_zymbiote (pid, cancellable);
+					if (!zymbiote_patches.has_key (pid)) {
+						diag ("ensure: inject " + process_name + " pid=" + pid.to_string ());
+						try {
+							yield inject_zymbiote (pid, cancellable);
+							diag ("ensure: injected pid=" + pid.to_string ());
+						} catch (Error e) {
+							diag ("ensure: inject error pid=" + pid.to_string () + ": " + e.message);
+							throw e;
+						}
+					}
 				}
 			}
 		}
 
 		private async void inject_zymbiote (uint pid, Cancellable? cancellable) throws Error, IOError {
+			diag ("inject: prepare pid=" + pid.to_string ());
 			var prep = prepare_zymbiote_injection (pid, server_name);
+			diag ("inject: prepared pid=" + pid.to_string ());
 
 			Posix.kill ((Posix.pid_t) pid, Posix.Signal.STOP);
+			diag ("inject: stopped pid=" + pid.to_string ());
 			yield wait_until_stopped (pid, cancellable);
 			try {
 				var patches = new ZymbiotePatches ();
 				patches.apply (prep.payload_data, prep.process_memory, prep.payload_base);
 				patches.apply (prep.replaced_ptr, prep.process_memory, prep.art_method_slot);
 				zymbiote_patches[pid] = patches;
+				diag ("inject: patched pid=" + pid.to_string ());
 			} finally {
 				prep.process_memory.close ();
 				Posix.kill ((Posix.pid_t) pid, Posix.Signal.CONT);
+				diag ("inject: resumed pid=" + pid.to_string ());
 			}
 		}
 
@@ -222,7 +256,9 @@
 		}
 
 		private static ZymbiotePrepResult prepare_zymbiote_injection (uint pid, string server_name) throws Error, IOError {
+			diag ("prepare: maps pid=" + pid.to_string ());
 			var maps = read_maps (pid);
+			diag ("prepare: maps count=" + maps.size.to_string ());
 
 			ZMapEntry? app_process = null;
 			ZMapEntry? libc_map = null;
@@ -279,6 +315,7 @@
 			});
 			if (set_argv0_address == 0)
 				throw new Error.NOT_SUPPORTED ("Unable to locate android.os.Process.setArgV0(); please file a bug");
+			diag ("prepare: setArgV0=0x" + set_argv0_address.to_string ("%llx"));
 
 			var process_memory = open_process_memory (pid);
 
@@ -298,6 +335,7 @@
 				process_memory.close ();
 				throw new Error.NOT_SUPPORTED ("Unable to locate method slot; please file a bug");
 			}
+			diag ("prepare: slot=0x" + art_method_slot.to_string ("%llx"));
 
 			unowned uint8[] payload_template = Frida.Data.Android.get_zymbiote_arm64_bin_blob ().data;
 			var payload = new uint8[payload_template.length];
@@ -316,6 +354,7 @@
 			for (int i = 0; i != server_name.length && i != 63; i++)
 				payload[data_offset + i] = (uint8) server_name[i];
 
+			diag ("prepare: payload_base=0x" + payload_base.to_string ("%llx"));
 			var cursor = data_offset + 64;
 			write_pointer_at (payload, cursor, art_method_slot);
 			cursor += 8;
