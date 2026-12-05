@@ -30,7 +30,11 @@
 
 		private static void diag (string message) {
 			try {
-				FileUtils.set_contents ("/data/local/tmp/zymdiag", message + "\n", -1);
+				var stream = FileStream.open ("/data/local/tmp/zymdiag", "a");
+				if (stream != null) {
+					stream.puts (message + "\n");
+					stream.flush ();
+				}
 			} catch (FileError e) {
 			}
 		}
@@ -327,12 +331,9 @@
 
 			uint64 art_method_slot = 0;
 			foreach (var heap in heaps) {
-				var heap_data = process_memory.read (heap.base_address, heap.size);
-				var offset = find_bytes (heap_data, original_ptr);
-				if (offset != -1) {
-					art_method_slot = heap.base_address + (uint64) offset;
+				art_method_slot = find_pointer_in_heap (heap, original_ptr, process_memory);
+				if (art_method_slot != 0)
 					break;
-				}
 			}
 			if (art_method_slot == 0) {
 				process_memory.close ();
@@ -450,7 +451,10 @@
 			return
 				"boot.art" in path ||
 				"boot-framework.art" in path ||
-				"dalvik-LinearAlloc" in path;
+				"boot-framework-adservices.art" in path ||
+				"dalvik-LinearAlloc" in path ||
+				"dalvik-zygote space" in path ||
+				"dalvik-non moving space" in path;
 		}
 
 		private static uint8[] encode_pointer (uint64 value) {
@@ -463,6 +467,23 @@
 		private static void write_pointer_at (uint8[] data, int offset, uint64 value) {
 			for (int i = 0; i != 8; i++)
 				data[offset + i] = (uint8) ((value >> (i * 8)) & 0xff);
+		}
+
+		private static uint64 find_pointer_in_heap (ZHeap heap, uint8[] needle, ProcessMemory process_memory) throws Error, IOError {
+			uint64 chunk_size = 4 * 1024 * 1024;
+			uint64 offset = 0;
+			while (offset < heap.size) {
+				uint64 want = chunk_size + (uint64) needle.length - 1;
+				uint64 remaining = heap.size - offset;
+				if (want > remaining)
+					want = remaining;
+				var data = process_memory.read (heap.base_address + offset, (int) want);
+				var index = find_bytes (data, needle);
+				if (index != -1)
+					return heap.base_address + offset + (uint64) index;
+				offset += chunk_size;
+			}
+			return 0;
 		}
 
 		private static int find_bytes (uint8[] haystack, uint8[] needle) {
