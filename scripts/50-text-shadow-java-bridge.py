@@ -379,6 +379,17 @@ PRELUDE = r"""
       return false;
     }
     active.add(key);
+    // The shadow page now carries the patched code.  Restore the live page to
+    // the bytes Frida found before the hook, so detach/restore cannot leave a
+    // relocated LDR behind and external readers only see the original code.
+    var orig = originals.get(key);
+    if (orig !== undefined) {
+      try {
+        Memory.writeByteArray(page, orig);
+      } catch (e) {
+        debugNote('[ts] restore live page failed ' + key);
+      }
+    }
     debugNote('[ts] PATCH ' + key);
     return true;
   }
@@ -440,12 +451,13 @@ PRELUDE = r"""
         dirty.delete(pages[i]);
         continue;
       }
+      var key = page.toString();
+      if (active.has(key)) {
+        // Compare against the live original view, not the active shadow view.
+        releasePage(page);
+        active.delete(key);
+      }
       if (pageIsOriginal(page)) {
-        var key = page.toString();
-        if (active.has(key)) {
-          releasePage(page);
-          active.delete(key);
-        }
         dirty.delete(pages[i]);
         debugNote('[ts] skip restored original page ' + key);
         continue;
