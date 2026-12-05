@@ -28,7 +28,7 @@ test -f "$LDS"
     -fPIC -shared -nostdlib \
     -fvisibility=hidden \
     -fno-function-sections -fno-data-sections \
-    -fno-optimize-strlen -fno-asynchronous-unwind-tables \
+    -fno-asynchronous-unwind-tables \
     -fno-stack-protector \
     -Wl,-T,"$LDS" \
     -Wl,--build-id=none \
