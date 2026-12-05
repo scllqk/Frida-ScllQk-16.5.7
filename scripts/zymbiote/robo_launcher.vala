@@ -768,7 +768,7 @@
 		private static bool process_has_pid (string process_name, uint pid) {
 			try {
 				string output;
-				Process.spawn_command_line_sync ("pidof " + process_name, out output);
+				GLib.Process.spawn_command_line_sync ("pidof " + process_name, out output);
 				foreach (var part in output.strip ().split (" ")) {
 					if (part.length == 0)
 						continue;
