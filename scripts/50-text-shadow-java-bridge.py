@@ -137,6 +137,7 @@ PRELUDE = r"""
 
   var active = new Set();
   var dirty = new Set();
+  var originals = new Map();
   var disabled = false;
   var detaching = false;
   var warned = false;
@@ -174,6 +175,41 @@ PRELUDE = r"""
 
   function ptrNumber(p) {
     return parseInt(p.toString(), 16);
+  }
+
+  function rememberOriginal(page) {
+    var key = page.toString();
+    if (!originals.has(key)) {
+      try {
+        originals.set(key, Memory.readByteArray(page, PAGE));
+      } catch (e) {
+      }
+    }
+  }
+
+  function pageIsOriginal(page) {
+    var key = page.toString();
+    var orig = originals.get(key);
+    if (orig === undefined) {
+      return false;
+    }
+    var now;
+    try {
+      now = Memory.readByteArray(page, PAGE);
+    } catch (e) {
+      return false;
+    }
+    var a = new Uint8Array(orig);
+    var b = new Uint8Array(now);
+    if (a.length !== PAGE || b.length !== PAGE) {
+      return false;
+    }
+    for (var i = 0; i < PAGE; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   function kprctl(op, addr, buf, len) {
@@ -359,6 +395,7 @@ PRELUDE = r"""
         continue;
       }
       var key = page.toString();
+      rememberOriginal(page);
       if (active.has(key)) {
         releasePage(page);
         active.delete(key);
@@ -401,6 +438,16 @@ PRELUDE = r"""
       var page = ptr(pages[i]);
       if (!isLibart(page)) {
         dirty.delete(pages[i]);
+        continue;
+      }
+      if (pageIsOriginal(page)) {
+        var key = page.toString();
+        if (active.has(key)) {
+          releasePage(page);
+          active.delete(key);
+        }
+        dirty.delete(pages[i]);
+        debugNote('[ts] skip restored original page ' + key);
         continue;
       }
       if (!patchPage(page)) {
