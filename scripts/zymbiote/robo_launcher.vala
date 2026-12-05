@@ -315,7 +315,10 @@
 			});
 			if (set_argv0_address == 0)
 				throw new Error.NOT_SUPPORTED ("Unable to locate android.os.Process.setArgV0(); please file a bug");
-			diag ("prepare: setArgV0=0x" + set_argv0_address.to_string ("%llx"));
+			diag ("prepare: libc=0x" + libc_map.start.to_string ("%llx") + " runtime=0x" + runtime_map.start.to_string ("%llx") + " setArgV0=0x" + set_argv0_address.to_string ("%llx"));
+			diag ("prepare: heaps=" + heaps.size.to_string ());
+			foreach (var heap in heaps)
+				diag ("prepare: heap=0x" + heap.base_address.to_string ("%llx") + " size=0x" + heap.size.to_string ("%llx"));
 
 			var process_memory = open_process_memory (pid);
 
