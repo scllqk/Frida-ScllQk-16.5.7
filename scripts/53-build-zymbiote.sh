@@ -35,7 +35,7 @@ test -f "$LDS"
     -o "$TMP/zymbiote.so" \
     "$SRC"
 
-"$OBJCOPY" -O binary -j .payload "$TMP/zymbiote.so" "$OUT"
+cp "$TMP/zymbiote.so" "$OUT"
 ls -l "$OUT"
 file "$OUT"
 echo "✅ zymbiote payload: $(wc -c < "$OUT") bytes"

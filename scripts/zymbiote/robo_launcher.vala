@@ -240,7 +240,9 @@
 			try {
 				var patches = new ZymbiotePatches ();
 				patches.apply (prep.payload_data, prep.process_memory, prep.payload_base);
-				patches.apply (prep.replaced_ptr, prep.process_memory, prep.art_method_slot);
+				patches.apply (prep.replaced_setargv0_ptr, prep.process_memory, prep.setargv0_slot);
+				if (prep.setcontext_slot != 0)
+					patches.apply (prep.replaced_setcontext_ptr, prep.process_memory, prep.setcontext_slot);
 				zymbiote_patches[pid] = patches;
 				diag ("inject: patched pid=" + pid.to_string ());
 			} finally {
@@ -252,11 +254,19 @@
 
 		private class ZymbiotePrepResult : Object {
 			public ProcessMemory process_memory;
-			public uint64 art_method_slot;
-			public uint8[] original_ptr;
-			public uint8[] replaced_ptr;
+			public bool already_patched;
+
+			public uint64 setargv0_slot;
+			public uint8[] original_setargv0_ptr;
+			public uint8[] replaced_setargv0_ptr;
+
+			public uint64 setcontext_slot;
+			public uint8[] original_setcontext_ptr;
+			public uint8[] replaced_setcontext_ptr;
+
 			public uint8[] payload_data;
 			public uint64 payload_base;
+			public uint64 payload_size;
 		}
 
 		private static ZymbiotePrepResult prepare_zymbiote_injection (uint pid, string server_name) throws Error, IOError {
@@ -264,35 +274,35 @@
 			var maps = read_maps (pid);
 			diag ("prepare: maps count=" + maps.size.to_string ());
 
-			ZMapEntry? app_process = null;
-			ZMapEntry? libstagefright = null;
-			ZMapEntry? libmedia = null;
+			ZMapEntry? stagefright = null;
+			ZMapEntry? media = null;
 			ZMapEntry? libc_map = null;
 			ZMapEntry? runtime_map = null;
+			ZMapEntry? libselinux_map = null;
 			var heaps = new Gee.ArrayList<ZHeap> ();
 
 			foreach (var m in maps) {
-				if (m.executable && m.path.has_prefix ("/system/bin/app_process")) {
-					if (app_process == null)
-						app_process = m;
-				} else if (m.executable && m.path.has_suffix ("/libstagefright.so")) {
-					if (libstagefright == null)
-						libstagefright = m;
+				if (m.executable && m.path.has_suffix ("/libstagefright.so")) {
+					if (stagefright == null)
+						stagefright = m;
 				} else if (m.executable && m.path.has_suffix ("/libmedia.so")) {
-					if (libmedia == null)
-						libmedia = m;
+					if (media == null)
+						media = m;
 				} else if (m.path.has_suffix ("/libc.so")) {
 					if (libc_map == null)
 						libc_map = m;
 				} else if (m.path.has_suffix ("/libandroid_runtime.so")) {
 					if (runtime_map == null)
 						runtime_map = m;
+				} else if (m.path.has_suffix ("/libselinux.so")) {
+					if (libselinux_map == null)
+						libselinux_map = m;
 				} else if (m.flags == "rw-p" && is_boot_heap (m.path)) {
 					heaps.add (new ZHeap (m.start, m.end - m.start));
 				}
 			}
 
-			var payload_map = libstagefright ?? libmedia ?? app_process;
+			var payload_map = stagefright ?? media;
 			if (payload_map == null)
 				throw new Error.NOT_SUPPORTED ("Unable to pick a payload base");
 			if (libc_map == null)
@@ -318,63 +328,161 @@
 				throw new Error.NOT_SUPPORTED ("Unable to parse libandroid_runtime.so: %s", e.message);
 			}
 
-			uint64 set_argv0_address = 0;
+			uint64 original_setargv0 = 0;
 			runtime.enumerate_exports (e => {
 				if (e.name == "_Z27android_os_Process_setArgV0P7_JNIEnvP8_jobjectP8_jstring") {
-					set_argv0_address = runtime_map.start + e.address;
+					original_setargv0 = runtime_map.start + e.address;
 					return false;
 				}
 				return true;
 			});
-			if (set_argv0_address == 0)
+			if (original_setargv0 == 0)
 				throw new Error.NOT_SUPPORTED ("Unable to locate android.os.Process.setArgV0(); please file a bug");
-			diag ("prepare: libc=0x" + libc_map.start.to_string ("%llx") + " runtime=0x" + runtime_map.start.to_string ("%llx") + " setArgV0=0x" + set_argv0_address.to_string ("%llx"));
-			diag ("prepare: heaps=" + heaps.size.to_string ());
-			foreach (var heap in heaps)
-				diag ("prepare: heap=0x" + heap.base_address.to_string ("%llx") + " size=0x" + heap.size.to_string ("%llx"));
+
+			uint64 original_setcontext = 0;
+			if (libselinux_map != null) {
+				try {
+					var libselinux = new Gum.ElfModule.from_file (libselinux_map.path);
+					libselinux.enumerate_exports (e => {
+						if (e.name == "selinux_android_setcontext") {
+							original_setcontext = libselinux_map.start + e.address;
+							return false;
+						}
+						return true;
+					});
+				} catch (Gum.Error e) {
+				}
+			}
+
+			uint64 setcontext_slot = 0;
+			if (original_setcontext != 0) {
+				runtime.enumerate_imports (i => {
+					if (i.name == "selinux_android_setcontext") {
+						setcontext_slot = runtime_map.start + i.slot;
+						return false;
+					}
+					return true;
+				});
+			}
+
+			diag ("prepare: libc=0x" + libc_map.start.to_string ("%llx") + " runtime=0x" + runtime_map.start.to_string ("%llx") + " setArgV0=0x" + original_setargv0.to_string ("%llx") + " setcontext=0x" + original_setcontext.to_string ("%llx") + " setcontext_slot=0x" + setcontext_slot.to_string ("%llx"));
+
+			uint64 replacement_setargv0;
+			uint64 replacement_setcontext;
+			uint64 payload_size;
+			var payload = make_zymbiote_payload (server_name, payload_base, Posix.PROT_READ | Posix.PROT_EXEC, libc, libc_map.start, original_setargv0, original_setcontext, out replacement_setargv0, out replacement_setcontext, out payload_size);
+
+			if (payload_size > Gum.query_page_size ()) {
+				throw new Error.NOT_SUPPORTED ("Zymbiote payload exceeds one page (%llu)", payload_size);
+			}
 
 			var process_memory = open_process_memory (pid);
+			var original_setargv0_ptr = encode_pointer (original_setargv0);
+			var replaced_setargv0_ptr = encode_pointer (replacement_setargv0);
 
-			var original_ptr = encode_pointer (set_argv0_address);
-			var replaced_ptr = encode_pointer (payload_base);
-
-			uint64 art_method_slot = 0;
+			uint64 setargv0_slot = 0;
+			bool already_patched = false;
 			foreach (var heap in heaps) {
-				art_method_slot = find_art_method_slot_in_heap (heap, original_ptr, process_memory, maps);
-				if (art_method_slot != 0)
+				setargv0_slot = find_art_method_slot_in_heap (heap, original_setargv0_ptr, process_memory, maps);
+				if (setargv0_slot != 0)
 					break;
 			}
-			if (art_method_slot == 0) {
-				process_memory.close ();
-				throw new Error.NOT_SUPPORTED ("Unable to locate method slot; please file a bug");
+			if (setargv0_slot == 0) {
+				foreach (var heap in heaps) {
+					setargv0_slot = find_art_method_slot_in_heap (heap, replaced_setargv0_ptr, process_memory, maps);
+					if (setargv0_slot != 0) {
+						already_patched = true;
+						break;
+					}
+				}
 			}
-			diag ("prepare: slot=0x" + art_method_slot.to_string ("%llx"));
+			if (setargv0_slot == 0) {
+				process_memory.close ();
+				throw new Error.NOT_SUPPORTED ("Unable to locate android.os.Process.setArgV0() slot; please file a bug");
+			}
+			diag ("prepare: slot=0x" + setargv0_slot.to_string ("%llx") + " already=" + already_patched.to_string ());
+			diag ("prepare: payload_base=0x" + payload_base.to_string ("%llx") + " size=0x" + payload_size.to_string ("%llx"));
 
-			unowned uint8[] payload_template = Frida.Data.Android.get_zymbiote_arm64_bin_blob ().data;
+			return new ZymbiotePrepResult () {
+				process_memory = process_memory,
+				already_patched = already_patched,
+				setargv0_slot = setargv0_slot,
+				original_setargv0_ptr = original_setargv0_ptr,
+				replaced_setargv0_ptr = replaced_setargv0_ptr,
+				setcontext_slot = setcontext_slot,
+				original_setcontext_ptr = encode_pointer (original_setcontext),
+				replaced_setcontext_ptr = encode_pointer (replacement_setcontext),
+				payload_data = payload,
+				payload_base = payload_base,
+				payload_size = payload_size,
+			};
+		}
+
+		private static uint8[] make_zymbiote_payload (string server_name, uint64 payload_base, int payload_protection, Gum.ElfModule libc, uint64 libc_base, uint64 original_setargv0, uint64 original_setcontext, out uint64 replacement_setargv0, out uint64 replacement_setcontext, out uint64 payload_size) throws Error {
+			unowned uint8[] blob_data = Frida.Data.Android.get_zymbiote_arm64_bin_blob ().data;
+			Gum.ElfModule zymbiote;
+			try {
+				zymbiote = new Gum.ElfModule.from_blob (new Bytes.static (blob_data));
+			} catch (Gum.Error e) {
+				throw new Error.NOT_SUPPORTED ("Unable to parse zymbiote payload: %s", e.message);
+			}
+
+			Gum.ElfSegmentDetails? text = null;
+			zymbiote.enumerate_segments (s => {
+				if ((s.protection & Gum.PageProtection.EXECUTE) != 0) {
+					text = s;
+					return false;
+				}
+				return true;
+			});
+			if (text == null)
+				throw new Error.NOT_SUPPORTED ("Unable to locate zymbiote text segment");
+
+			uint64 setargv0 = 0;
+			uint64 setcontext = 0;
+			zymbiote.enumerate_exports (e => {
+				if (e.name == "frida_zymbiote_replacement_setargv0")
+					setargv0 = payload_base + (e.address - text.vm_address);
+				else if (e.name == "frida_zymbiote_replacement_setcontext")
+					setcontext = payload_base + (e.address - text.vm_address);
+				return true;
+			});
+			if (setargv0 == 0 || setcontext == 0)
+				throw new Error.NOT_SUPPORTED ("Unable to resolve zymbiote entrypoints");
+			replacement_setargv0 = setargv0;
+			replacement_setcontext = setcontext;
+
+			unowned uint8[] payload_template = blob_data[(int) text.file_offset:(int) (text.file_offset + text.file_size)];
+			payload_size = (uint64) payload_template.length;
+
 			var payload = new uint8[payload_template.length];
 			for (int i = 0; i != payload_template.length; i++)
 				payload[i] = payload_template[i];
 
 			var magic = "/zzmb-zymbiote-00000000000000000000000000000000".data;
 			var data_offset = find_bytes (payload, magic);
-			if (data_offset == -1) {
-				process_memory.close ();
+			if (data_offset == -1)
 				throw new Error.NOT_SUPPORTED ("Unable to locate payload data area");
-			}
 
 			for (int i = 0; i != 64; i++)
 				payload[data_offset + i] = 0;
 			for (int i = 0; i != server_name.length && i != 63; i++)
 				payload[data_offset + i] = (uint8) server_name[i];
 
-			diag ("prepare: payload_base=0x" + payload_base.to_string ("%llx"));
 			var cursor = data_offset + 64;
-			write_pointer_at (payload, cursor, art_method_slot);
+			write_pointer_at (payload, cursor, payload_base);
 			cursor += 8;
-			write_pointer_at (payload, cursor, set_argv0_address);
+			write_pointer_at (payload, cursor, payload_size);
+			cursor += 8;
+			write_pointer_at (payload, cursor, (uint64) payload_protection);
+			cursor += 8;
+			cursor += 8; // process_name = NULL
+			write_pointer_at (payload, cursor, original_setcontext);
+			cursor += 8;
+			write_pointer_at (payload, cursor, original_setargv0);
 			cursor += 8;
 
-			string[] wanted = { "socket", "connect", "__errno", "getpid", "getppid", "sendmsg", "recv", "close", "raise" };
+			string[] wanted = { "mprotect", "strdup", "free", "socket", "connect", "__errno", "getpid", "getppid", "sendmsg", "recv", "close", "raise" };
 			var index_of = new Gee.HashMap<string, int> ();
 			for (int i = 0; i != wanted.length; i++)
 				index_of[wanted[i]] = i;
@@ -384,29 +492,20 @@
 			libc.enumerate_exports (e => {
 				if (index_of.has_key (e.name)) {
 					int idx = index_of[e.name];
-					addrs[idx] = libc_map.start + e.address;
+					addrs[idx] = libc_base + e.address;
 					pending--;
 				}
 				return pending != 0;
 			});
 
 			for (int i = 0; i != addrs.length; i++) {
-				if (addrs[i] == 0) {
-					process_memory.close ();
+				if (addrs[i] == 0)
 					throw new Error.NOT_SUPPORTED ("Unable to resolve libc function");
-				}
 				write_pointer_at (payload, cursor, addrs[i]);
 				cursor += 8;
 			}
 
-			return new ZymbiotePrepResult () {
-				process_memory = process_memory,
-				art_method_slot = art_method_slot,
-				original_ptr = original_ptr,
-				replaced_ptr = replaced_ptr,
-				payload_data = payload,
-				payload_base = payload_base,
-			};
+			return payload;
 		}
 
 		private class ZMapEntry : Object {
@@ -813,18 +912,13 @@
 
 				bool needs_resume = false;
 
+				string package_name = hello.package_name;
+				int colon = package_name.index_of_char (':');
+				if (colon != -1)
+					package_name = package_name[:colon];
+
 				__PROC_PROMISE__<uint> spawn_request;
-				bool matched = spawn_requests.unset (hello.package_name, out spawn_request);
-				if (!matched) {
-					var pending = spawn_requests.keys.to_array ();
-					if (pending.length == 1) {
-						var process_name = pending[0];
-						diag ("hello: pending match %s -> %s".printf (hello.package_name, process_name));
-						spawn_requests.unset (process_name, out spawn_request);
-						matched = true;
-					}
-				}
-				if (matched) {
+				if (spawn_requests.unset (package_name, out spawn_request)) {
 					spawn_request.resolve (hello.pid);
 					needs_resume = true;
 				} else if (spawn_gating_enabled) {
