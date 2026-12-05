@@ -187,8 +187,8 @@
 			}
 
 			foreach (HostProcessInfo info in System.enumerate_processes (new ProcessQueryOptions ())) {
-				var name = info.name;
-				if (name == "zygote64" || name == "usap64") {
+				var process_name = info.name;
+				if (process_name == "zygote64" || process_name == "usap64") {
 					uint pid = info.pid;
 					if (!zymbiote_patches.has_key (pid))
 						yield inject_zymbiote (pid, cancellable);
@@ -287,10 +287,10 @@
 
 			uint64 art_method_slot = 0;
 			foreach (var heap in heaps) {
-				var heap_data = process_memory.read (heap.base, heap.size);
+				var heap_data = process_memory.read (heap.base_address, heap.size);
 				var offset = find_bytes (heap_data, original_ptr);
 				if (offset != -1) {
-					art_method_slot = heap.base + (uint64) offset;
+					art_method_slot = heap.base_address + (uint64) offset;
 					break;
 				}
 			}
@@ -368,11 +368,11 @@
 		}
 
 		private class ZHeap : Object {
-			public uint64 base;
+			public uint64 base_address;
 			public uint64 size;
 
-			public ZHeap (uint64 base, uint64 size) {
-				this.base = base;
+			public ZHeap (uint64 base_address, uint64 size) {
+				this.base_address = base_address;
 				this.size = size;
 			}
 		}
@@ -492,7 +492,7 @@
 			return new ProcessMemory (pid);
 		}
 
-		private async void wait_until_stopped (uint pid, Cancellable? cancellable) throws Error, IOError {
+		public async void wait_until_stopped (uint pid, Cancellable? cancellable) throws Error, IOError {
 			var main_context = MainContext.get_thread_default ();
 
 			bool timed_out = false;
