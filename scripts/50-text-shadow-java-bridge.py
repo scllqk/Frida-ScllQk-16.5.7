@@ -138,6 +138,7 @@ PRELUDE = r"""
   var active = new Set();
   var dirty = new Set();
   var disabled = false;
+  var detaching = false;
   var warned = false;
 
   function pageOf(a) {
@@ -347,7 +348,7 @@ PRELUDE = r"""
   }
 
   function prepare(addr, size) {
-    if (disabled) {
+    if (disabled || detaching) {
       return;
     }
     var span = (size === undefined || size < 1) ? 1 : size;
@@ -367,7 +368,7 @@ PRELUDE = r"""
   }
 
   function addPc(addr) {
-    if (disabled) {
+    if (disabled || detaching) {
       return;
     }
     var page = pageOf(addr);
@@ -392,7 +393,7 @@ PRELUDE = r"""
   }
 
   function flushDirty() {
-    if (disabled) {
+    if (disabled || detaching) {
       return;
     }
     var pages = Array.from(dirty);
@@ -486,15 +487,30 @@ PRELUDE = r"""
       return result;
     },
     detachAll: function () {
+      detaching = true;
       var result = originalInterceptor.detachAll();
-      try {
-        active.forEach(function (key) {
-          releasePage(ptr(key));
-        });
-      } catch (e) {
+      function releaseAllPages() {
+        try {
+          active.forEach(function (key) {
+            releasePage(ptr(key));
+          });
+        } catch (e) {
+        }
+        active.clear();
+        dirty.clear();
       }
-      active.clear();
-      dirty.clear();
+      // Frida's detachAll can trigger a late flush after restoring the live
+      // page; release once now and once after it settles so the shadow page
+      // cannot survive the session with stale trampolines.
+      releaseAllPages();
+      try {
+        setTimeout(function () {
+          releaseAllPages();
+          detaching = false;
+        }, 250);
+      } catch (e) {
+        detaching = false;
+      }
       return result;
     }
   });
