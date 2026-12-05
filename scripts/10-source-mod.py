@@ -137,7 +137,7 @@ new_unload = f'''#if !LINUX
 {T}{T}{T}transport = null;
 #endif
 
-{T}{T}{T}void * unhide_symbol;
+{T}{T}{T}void * unhide_symbol = null;
 {T}{T}{T}if (module != null && module.symbol ("unhide_from_solist", out unhide_symbol))
 {T}{T}{T}{T}((UnhideFunc) unhide_symbol) ();
 
