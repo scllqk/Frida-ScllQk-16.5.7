@@ -224,6 +224,20 @@ PRELUDE = r"""
     kprctl(PR_WXSHADOW_RELEASE, page, ptr(0), ptr(0));
   }
 
+  function restorePage(page) {
+    var key = page.toString();
+    var orig = originals.get(key);
+    if (orig === undefined) {
+      return;
+    }
+    try {
+      Memory.writeByteArray(page, orig);
+      debugNote('[ts] restored live page ' + key);
+    } catch (e) {
+      debugNote('[ts] restore live page failed ' + key);
+    }
+  }
+
   function mmapNear(pc, size) {
     if (mmapFn === null) {
       return null;
@@ -379,17 +393,6 @@ PRELUDE = r"""
       return false;
     }
     active.add(key);
-    // The shadow page now carries the patched code.  Restore the live page to
-    // the bytes Frida found before the hook, so detach/restore cannot leave a
-    // relocated LDR behind and external readers only see the original code.
-    var orig = originals.get(key);
-    if (orig !== undefined) {
-      try {
-        Memory.writeByteArray(page, orig);
-      } catch (e) {
-        debugNote('[ts] restore live page failed ' + key);
-      }
-    }
     debugNote('[ts] PATCH ' + key);
     return true;
   }
@@ -551,7 +554,9 @@ PRELUDE = r"""
       function releaseAllPages() {
         try {
           active.forEach(function (key) {
-            releasePage(ptr(key));
+            var page = ptr(key);
+            releasePage(page);
+            restorePage(page);
           });
         } catch (e) {
         }
