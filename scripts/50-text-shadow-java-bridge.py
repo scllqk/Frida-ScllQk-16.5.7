@@ -387,9 +387,26 @@ PRELUDE = r"""
     }
     var buf = Memory.alloc(PAGE);
     Memory.writeByteArray(buf, pageBytes.buffer);
+    // KPM binds the shadow page to the live page.  Put the live page back to
+    // the bytes Frida found before activating the shadow; doing this after
+    // PATCH makes KPM mark the new shadow DORMANT (write fault).
+    var orig = originals.get(key);
+    if (orig !== undefined) {
+      try {
+        Memory.writeByteArray(page, orig);
+      } catch (e) {
+        debugNote('[ts] restore live page before patch failed ' + key);
+      }
+    }
     var r = kprctl(PR_WXSHADOW_PATCH, page, buf, ptr(PAGE));
     if (r !== 0) {
       console.log('[ts] PATCH failed page=' + key + ' ret=' + r);
+      if (orig !== undefined) {
+        try {
+          Memory.writeByteArray(page, pageBytes.buffer);
+        } catch (e) {
+        }
+      }
       return false;
     }
     active.add(key);
