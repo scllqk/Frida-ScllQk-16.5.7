@@ -18,7 +18,7 @@
 		private Gee.Map<uint, ZymbioteConnection> zymbiote_connections = new Gee.HashMap<uint, ZymbioteConnection> ();
 
 		private bool spawn_gating_enabled = false;
-		private Gee.HashMap<string, Promise<uint>> spawn_requests = new Gee.HashMap<string, Promise<uint>> ();
+		private Gee.HashMap<string, __PROC_PROMISE__<uint>> spawn_requests = new Gee.HashMap<string, __PROC_PROMISE__<uint>> ();
 		private Gee.HashMap<uint, HostSpawnInfo?> pending_spawn = new Gee.HashMap<uint, HostSpawnInfo?> ();
 
 		public RoboLauncher (LinuxHostSession host_session, Cancellable io_cancellable) {
@@ -112,7 +112,7 @@
 			if (spawn_requests.has_key (process_name))
 				throw new Error.INVALID_OPERATION ("Spawn already in progress for the specified package name");
 
-			var request = new Promise<uint> ();
+			var request = new __PROC_PROMISE__<uint> ();
 			spawn_requests[process_name] = request;
 
 			uint pid = 0;
@@ -674,7 +674,7 @@
 
 				bool needs_resume = false;
 
-				Promise<uint> spawn_request;
+				__PROC_PROMISE__<uint> spawn_request;
 				if (spawn_requests.unset (hello.package_name, out spawn_request)) {
 					spawn_request.resolve (hello.pid);
 					needs_resume = true;

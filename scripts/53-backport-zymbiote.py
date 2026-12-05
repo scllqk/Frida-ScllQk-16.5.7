@@ -66,7 +66,16 @@ system_agent_re = re.search(r"\n\tprivate class [A-Za-z0-9_]+ : InternalAgent \{
 if system_agent_re is None:
     sys.exit("[FAIL] cannot locate SystemServerAgent boundary")
 end = zygote_start + system_agent_re.start() + 1
-class_text = ROBO.read_text(encoding="utf-8")
+
+# scripts/10-source-mod.py randomizes the internal Promise<T> class name.
+# Resolve it from the already-modified source before substituting our template.
+promise_source = (CORE / "lib" / "base" / "promise.vala").read_text(encoding="utf-8")
+m = re.search(r"public class ([A-Za-z0-9_]+)<T>", promise_source)
+if m is None:
+    sys.exit("[FAIL] cannot resolve randomized Promise class")
+promise_name = m.group(1)
+print(f"  [ok] internal Promise class = {promise_name}")
+class_text = ROBO.read_text(encoding="utf-8").replace("__PROC_PROMISE__", promise_name)
 source = source[:start] + class_text + source[end:]
 print("  [ok] replaced RoboLauncher/ZygoteAgent with Zymbiote launcher")
 
