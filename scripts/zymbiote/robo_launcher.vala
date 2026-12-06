@@ -260,7 +260,7 @@
 
 			foreach (HostProcessInfo info in System.enumerate_processes (new ProcessQueryOptions ())) {
 				var process_name = info.name;
-				if (process_name == "zygote64" || process_name == "usap64") {
+				if (process_name == "zygote64") {
 					uint pid = info.pid;
 					if (!zymbiote_patches.has_key (pid)) {
 						diag ("ensure: inject " + process_name + " pid=" + pid.to_string ());
@@ -269,21 +269,11 @@
 							diag ("ensure: injected pid=" + pid.to_string ());
 						} catch (Error e) {
 							diag ("ensure: inject error pid=" + pid.to_string () + ": " + e.message);
-							if (is_transient_usap_patch_failure (process_name, e)) {
-								diag ("ensure: skip transient usap failure " + process_name);
-								continue;
-							}
 							throw e;
 						}
 					}
 				}
 			}
-		}
-
-		private static bool is_transient_usap_patch_failure (string process_name, Error error) {
-			return process_name.has_prefix ("usap") &&
-				error is Error.NOT_SUPPORTED &&
-				error.message == "Unable to locate android.os.Process.setArgV0() slot; please file a bug";
 		}
 
 		private async void inject_zymbiote (uint pid, Cancellable? cancellable) throws Error, IOError {
@@ -618,7 +608,6 @@
 				"boot.art" in path ||
 				"boot-framework.art" in path ||
 				"boot-framework-adservices.art" in path ||
-				"boot-image-methods.art" in path ||
 				"dalvik-LinearAlloc" in path ||
 				"dalvik-zygote space" in path ||
 				"dalvik-non moving space" in path;
