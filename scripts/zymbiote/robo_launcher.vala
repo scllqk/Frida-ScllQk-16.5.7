@@ -20,6 +20,7 @@
 		private bool spawn_gating_enabled = false;
 		private Gee.HashMap<string, __PROC_PROMISE__<uint>> spawn_requests = new Gee.HashMap<string, __PROC_PROMISE__<uint>> ();
 		private Gee.HashMap<uint, HostSpawnInfo?> pending_spawn = new Gee.HashMap<uint, HostSpawnInfo?> ();
+		private Gee.HashMap<uint, HostSpawnInfo> resume_spawn = new Gee.HashMap<uint, HostSpawnInfo> ();
 		private SpawnGatingWatchdog watchdog = new SpawnGatingWatchdog ();
 
 		public RoboLauncher (LinuxHostSession host_session, Cancellable io_cancellable) {
@@ -85,6 +86,7 @@
 			foreach (var request in spawn_requests.values.to_array ())
 				request.reject (new Error.INVALID_OPERATION ("Cancelled by shutdown"));
 			spawn_requests.clear ();
+			resume_spawn.clear ();
 
 			if (server_socket != null) {
 				server_socket.close ();
@@ -211,6 +213,10 @@
 			connection.resume.begin (io_cancellable);
 
 			HostSpawnInfo? info;
+			if (resume_spawn.unset (pid, out info)) {
+				spawn_removed (info);
+			}
+
 			if (pending_spawn.unset (pid, out info)) {
 				watchdog.cancel (pid);
 				spawn_removed (info);
@@ -971,19 +977,22 @@
 
 				__PROC_PROMISE__<uint> spawn_request;
 				if (spawn_requests.unset (package_name, out spawn_request)) {
+					/* Store the connection before resolving the spawn promise: the client may
+					 * call resume() immediately, and try_resume() must find it. */
+					zymbiote_connections[hello.pid] = connection;
+					resume_spawn[hello.pid] = HostSpawnInfo (hello.pid, hello.package_name);
 					spawn_request.resolve (hello.pid);
 					needs_resume = true;
 				} else if (spawn_gating_enabled) {
 					var spawn_info = HostSpawnInfo (hello.pid, hello.package_name);
+					zymbiote_connections[hello.pid] = connection;
 					pending_spawn[hello.pid] = spawn_info;
 					watchdog.arm (hello.pid);
 					spawn_added (spawn_info);
 					needs_resume = true;
 				}
 
-				if (needs_resume)
-					zymbiote_connections[hello.pid] = connection;
-				else
+				if (!needs_resume)
 					connection.resume.begin (io_cancellable);
 			} catch (GLib.Error e) {
 				diag ("hello: error " + e.message);
