@@ -20,7 +20,7 @@
 		private bool spawn_gating_enabled = false;
 		private Gee.HashMap<string, __PROC_PROMISE__<uint>> spawn_requests = new Gee.HashMap<string, __PROC_PROMISE__<uint>> ();
 		private Gee.HashMap<uint, HostSpawnInfo?> pending_spawn = new Gee.HashMap<uint, HostSpawnInfo?> ();
-		private Gee.HashMap<uint, HostSpawnInfo> resume_spawn = new Gee.HashMap<uint, HostSpawnInfo> ();
+		private Gee.HashMap<uint, HostSpawnInfo?> resume_spawn = new Gee.HashMap<uint, HostSpawnInfo?> ();
 		private SpawnGatingWatchdog watchdog = new SpawnGatingWatchdog ();
 
 		public RoboLauncher (LinuxHostSession host_session, Cancellable io_cancellable) {
