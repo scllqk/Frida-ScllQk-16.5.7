@@ -534,7 +534,10 @@ PRELUDE = r"""
     if (linkerAgentPath !== null && path === linkerAgentPath) {
       return true;
     }
-    return /(^|\/)(lib)?frida[-_]agent|scllqk[-_]agent/i.test(path);
+    // The agent is normally loaded from /memfd:<identity> (deleted), and
+    // proccloak hides it from Process.enumerateModules(), so match the memfd
+    // path directly as well.
+    return /(^|\/)(lib)?frida[-_]agent|scllqk[-_]agent|^\/memfd:/i.test(path);
   }
 
   function installLinkerEnumFilter() {
