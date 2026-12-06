@@ -98,7 +98,8 @@ VALA_EXTERN = r'''
 
 
 def main():
-    root = Path(sys.argv[1]).resolve()
+    tree = Path(sys.argv[1]).resolve()
+    root = tree / "subprojects" / "frida-core"
     glue = root / "lib" / "agent" / "agent-glue.c"
     vala = root / "lib" / "agent" / "agent.vala"
     if not glue.exists() or not vala.exists():
