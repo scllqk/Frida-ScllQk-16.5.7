@@ -18,7 +18,6 @@ C_BLOCK = r'''
 # include <signal.h>
 # include <string.h>
 # include <sys/syscall.h>
-# include <dlfcn.h>
 # include <gum/guminterceptor.h>
 
 static GumInterceptor *agent_signal_interceptor = NULL;
@@ -108,8 +107,6 @@ agent_signal_filter_install (void)
   target = gum_module_find_export_by_name ("libc.so", "syscall");
   if (target == NULL)
     target = gum_module_find_export_by_name (NULL, "syscall");
-  if (target == NULL)
-    target = dlsym (RTLD_DEFAULT, "syscall");
   if (target != NULL)
   {
     agent_syscall_interceptor = gum_interceptor_obtain ();
