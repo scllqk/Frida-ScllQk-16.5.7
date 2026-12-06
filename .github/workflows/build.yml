@@ -73,6 +73,16 @@ jobs:
       - name: Run source mod + VERIFY
         run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
+      - name: Let the target app handle SIGTRAP
+        run: |
+          python3 scripts/56-sigtrap-passthrough.py src/frida-mod
+          python3 scripts/56-sigtrap-passthrough.py src/frida-mod --check
+
+      - name: Spoof SO_PEERCRED on the agent socketpair
+        run: |
+          python3 scripts/57-fd-peercred.py src/frida-mod
+          python3 scripts/57-fd-peercred.py src/frida-mod --check
+
       - name: Hide signal handlers from sigaction queries
         run: python3 scripts/55-signal-filter.py src/frida-mod
 
