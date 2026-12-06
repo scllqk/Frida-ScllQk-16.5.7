@@ -141,6 +141,10 @@ PRELUDE = r"""
   var disabled = false;
   var detaching = false;
   var warned = false;
+  var linkerFilterCb = null;
+  var linkerAgentBase = null;
+  var linkerAgentPath = null;
+  var linkerCallbacks = new Map();
 
   function pageOf(a) {
     return ptr(a.toString()).and(PAGE_MASK);
@@ -149,7 +153,8 @@ PRELUDE = r"""
   function isLibart(a) {
     try {
       var m = Process.findModuleByAddress(a);
-      if (m === null || !/(^|\/)lib(art|dvm)\.so$/.test(m.path)) {
+      // libc/linker pages are included for the linker-enumeration filter.
+      if (m === null || !/(^|\/)(lib(art|dvm|c)\.so|linker(64)?)$/.test(m.path)) {
         return false;
       }
       var r = Process.findRangeByAddress(a);
@@ -522,6 +527,99 @@ PRELUDE = r"""
     return out;
   }
 
+  function isAgentModulePath(path) {
+    if (path === null || path === undefined || path.length === 0) {
+      return false;
+    }
+    if (linkerAgentPath !== null && path === linkerAgentPath) {
+      return true;
+    }
+    return /(^|\/)(lib)?frida[-_]agent|scllqk[-_]agent/i.test(path);
+  }
+
+  function installLinkerEnumFilter() {
+    // Only arm64/4K is supported by the text-shadow path.
+    if (Process.platform !== 'linux' || Process.arch !== 'arm64' || Process.pageSize !== 4096) {
+      return;
+    }
+    try {
+      var mods = Process.enumerateModules();
+      for (var i = 0; i < mods.length; i++) {
+        var m = mods[i];
+        var blob = (m.name || '') + ' ' + (m.path || '');
+        if (/(^|\/)(lib)?frida[-_]agent|scllqk[-_]agent/i.test(blob)) {
+          linkerAgentBase = m.base;
+          linkerAgentPath = m.path;
+          break;
+        }
+      }
+    } catch (e) {
+    }
+
+    linkerFilterCb = new NativeCallback(function (info, size, data) {
+      try {
+        var namePtr = info.add(8).readPointer();
+        if (!namePtr.isNull() && isAgentModulePath(namePtr.readUtf8String())) {
+          return 0;
+        }
+        if (linkerAgentBase !== null && info.readPointer().equals(linkerAgentBase)) {
+          return 0;
+        }
+      } catch (e) {
+      }
+      var key = data.toString();
+      var userCb = linkerCallbacks.get(key);
+      if (userCb === undefined) {
+        return 0;
+      }
+      return userCb(info, size, data);
+    }, 'int', ['pointer', 'ulong', 'pointer']);
+
+    var names = ['dl_iterate_phdr', '__dl_iterate_phdr'];
+    var installed = 0;
+    for (var n = 0; n < names.length; n++) {
+      var addr = null;
+      try {
+        addr = Module.findExportByName(null, names[n]);
+      } catch (e) {
+        addr = null;
+      }
+      if (addr === null) {
+        debugNote('[le] skip missing ' + names[n]);
+        continue;
+      }
+      try {
+        Interceptor.attach(addr, {
+          onEnter: function (args) {
+            try {
+              var userCb = new NativeFunction(args[0], 'int', ['pointer', 'ulong', 'pointer']);
+              linkerCallbacks.set(args[1].toString(), userCb);
+              args[0] = linkerFilterCb;
+            } catch (e) {
+              debugNote('[le] attach enter failed');
+            }
+          },
+          onLeave: function (args) {
+            try {
+              linkerCallbacks.delete(args[1].toString());
+            } catch (e) {
+            }
+          }
+        });
+        installed++;
+      } catch (e) {
+        debugNote('[le] attach failed ' + names[n] + ': ' + e.message);
+      }
+    }
+    if (installed !== 0) {
+      try {
+        Interceptor.flush();
+      } catch (e) {
+      }
+    }
+    debugNote('[le] installed=' + installed + ' agent=' + String(linkerAgentPath));
+  }
+
   var originalInterceptor = Interceptor;
   var interceptorWrapper = cloneGlobal(originalInterceptor, {
     attach: function (target, callbacks, data) {
@@ -616,6 +714,12 @@ PRELUDE = r"""
   globalThis.Interceptor = interceptorWrapper;
   globalThis.Memory = memoryWrapper;
   debugNote('[ts] patch wrapper installed');
+
+  try {
+    installLinkerEnumFilter();
+  } catch (e) {
+    debugNote('[le] install failed: ' + e.message);
+  }
 })();
 /* scllqk-text-shadow-end */
 
