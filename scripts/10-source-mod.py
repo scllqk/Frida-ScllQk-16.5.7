@@ -87,6 +87,42 @@ def regex_sub(path: Path, pattern: str, new: str, expect: int, label: str):
     print(f"  [ok] {label:<44} x{n}  {path.relative_to(TREE)}")
 
 
+# ---------------------------------------------------------------------------
+# P1: ControlService only forwarded spawn_removed for the gating approver path.
+# Connect the host-session signal and broadcast it to every control channel, so
+# a normal Device.spawn() + resume() also produces spawn-removed.
+print("==> [0/13] forward spawn_removed for normal spawns")
+control_service = CORE / "src" / "control-service.vala"
+sub(control_service,
+    "\t\t\thost_session.spawn_added.connect (notify_spawn_added);",
+    "\t\t\thost_session.spawn_added.connect (notify_spawn_added);\n\t\t\thost_session.spawn_removed.connect (notify_spawn_removed);",
+    label="control-service spawn_removed connect")
+sub(control_service,
+    "\t\t\tif (approvers.is_empty) {\n"
+    "\t\t\t\tpending_spawn.unset (pid);\n"
+    "\n"
+    "\t\t\t\tyield host_session.resume (pid, io_cancellable);\n"
+    "\n"
+    "\t\t\t\tnotify_spawn_removed (spawn.info);\n"
+    "\t\t\t}",
+    "\t\t\tif (approvers.is_empty) {\n"
+    "\t\t\t\tpending_spawn.unset (pid);\n"
+    "\t\t\t\tyield host_session.resume (pid, io_cancellable);\n"
+    "\t\t\t}",
+    label="control-service no duplicate spawn_removed")
+sub(control_service,
+    "\t\tprivate void notify_spawn_removed (HostSpawnInfo info) {\n"
+    "\t\t\tforeach (ControlChannel channel in spawn_gaters)\n"
+    "\t\t\t\tchannel.spawn_removed (info);\n"
+    "\t\t}",
+    "\t\tprivate void notify_spawn_removed (HostSpawnInfo info) {\n"
+    "\t\t\tall_control_channels ().foreach (channel => {\n"
+    "\t\t\t\tchannel.spawn_removed (info);\n"
+    "\t\t\t\treturn true;\n"
+    "\t\t\t});\n"
+    "\t\t}",
+    label="control-service broadcast spawn_removed")
+
 print(f"==> 身份词根（seed={IDENT['seed']}）")
 for k, v in sorted(ROOTS.items()):
     print(f"  {k:8s} = {v}")
