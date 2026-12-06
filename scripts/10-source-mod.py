@@ -385,7 +385,7 @@ if AGENT_LINKER_MARK not in vala_src:
         sys.exit("[FAIL] agent.vala namespace anchor missing")
     vala_src = vala_src.replace(ns_anchor, ns_block, 1)
     call_anchor = "this.agent_range = agent_range;"
-    call_block = call_anchor + "\n\t\t\tinstall_linker_filter (agent_path, agent_range.base, agent_range.size);"
+    call_block = call_anchor + "\n\t\t\tinstall_linker_filter (agent_path, (void *) agent_range.base_address, agent_range.size);"
     if call_anchor not in vala_src:
         sys.exit("[FAIL] agent.vala agent_range anchor missing")
     vala_src = vala_src.replace(call_anchor, call_block, 1)
