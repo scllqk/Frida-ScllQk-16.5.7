@@ -208,6 +208,198 @@ if f'cname = "{ENTRY}"' not in s:
 else:
     print("  [ok] agent.vala 已含 cname，跳过")
 
+
+# ---------------------------------------------------------------------------
+# Agent bootstrap: hide the agent from dl_iterate_phdr for pure-native targets.
+# The Java-bridge filter only runs after Java.perform; this one is installed
+# from the agent constructor path, before any script is loaded.
+# ---------------------------------------------------------------------------
+AGENT_LINKER_MARK = "scllqk-agent-linker-filter"
+agent_glue = CORE / "lib" / "agent" / "agent-glue.c"
+glue_src = agent_glue.read_text(encoding="utf-8")
+if AGENT_LINKER_MARK not in glue_src:
+    inc_anchor = '#include "frida-payload.h"'
+    inc_block = inc_anchor + r"""
+
+#include <string.h>
+#include <stdint.h>
+#ifdef __linux__
+# include <link.h>
+# include <gum/guminterceptor.h>
+# include <gum/guminvocationlistener.h>
+# include <gum/gummodule.h>
+#endif
+/* scllqk-agent-linker-filter */"""
+    if inc_anchor not in glue_src:
+        sys.exit("[FAIL] agent-glue.c include anchor missing")
+    glue_src = glue_src.replace(inc_anchor, inc_block, 1)
+    glue_src += r"""
+
+/* scllqk-agent-linker-filter: pure-native dl_iterate_phdr filter. */
+#ifdef __linux__
+static GumInterceptor *agent_linker_interceptor = NULL;
+static GumInvocationListener *agent_linker_listener = NULL;
+static GHashTable *agent_linker_callbacks = NULL;
+static GMutex agent_linker_mutex;
+static void *agent_linker_base = NULL;
+static gboolean agent_linker_installed = FALSE;
+
+static gboolean
+agent_linker_name_matches (const char * name)
+{
+  if (name == NULL)
+    return FALSE;
+  if (strncmp (name, "/memfd:", 7) == 0)
+    return TRUE;
+  return FALSE;
+}
+
+static int
+agent_linker_filter_cb (struct dl_phdr_info * info, size_t size, void * data)
+{
+  gpointer user_cb;
+
+  if (info == NULL)
+    return 0;
+  if (agent_linker_name_matches (info->dlpi_name))
+    return 0;
+  if (agent_linker_base != NULL &&
+      (void *) (uintptr_t) info->dlpi_addr == agent_linker_base)
+    return 0;
+
+  g_mutex_lock (&agent_linker_mutex);
+  user_cb = (agent_linker_callbacks != NULL)
+      ? g_hash_table_lookup (agent_linker_callbacks, data)
+      : NULL;
+  g_mutex_unlock (&agent_linker_mutex);
+
+  if (user_cb == NULL)
+    return 0;
+  return ((int (*) (struct dl_phdr_info *, size_t, void *)) user_cb)
+      (info, size, data);
+}
+
+static void
+agent_linker_on_enter (GumInvocationContext * context, gpointer user_data)
+{
+  gpointer user_cb = gum_invocation_context_get_nth_argument (context, 0);
+  gpointer data = gum_invocation_context_get_nth_argument (context, 1);
+
+  g_mutex_lock (&agent_linker_mutex);
+  if (agent_linker_callbacks != NULL)
+    g_hash_table_replace (agent_linker_callbacks, data, user_cb);
+  g_mutex_unlock (&agent_linker_mutex);
+
+  gum_invocation_context_replace_nth_argument (context, 0,
+      (gpointer) agent_linker_filter_cb);
+}
+
+static void
+agent_linker_on_leave (GumInvocationContext * context, gpointer user_data)
+{
+  gpointer data = gum_invocation_context_get_nth_argument (context, 1);
+
+  g_mutex_lock (&agent_linker_mutex);
+  if (agent_linker_callbacks != NULL)
+    g_hash_table_remove (agent_linker_callbacks, data);
+  g_mutex_unlock (&agent_linker_mutex);
+}
+#endif
+
+void
+agent_linker_filter_install (const char * agent_path, void * base, size_t size)
+{
+#ifdef __linux__
+  static const char * names[] = { "dl_iterate_phdr", "__dl_iterate_phdr" };
+  guint i;
+
+  (void) agent_path;
+  (void) size;
+  if (agent_linker_installed)
+    return;
+
+  agent_linker_base = base;
+  agent_linker_callbacks = g_hash_table_new (g_direct_hash, g_direct_equal);
+  g_mutex_init (&agent_linker_mutex);
+
+  agent_linker_interceptor = gum_interceptor_obtain ();
+  agent_linker_listener = gum_make_call_listener (
+      agent_linker_on_enter, agent_linker_on_leave, NULL, NULL);
+
+  for (i = 0; i < G_N_ELEMENTS (names); i++)
+  {
+    gpointer target = gum_module_find_export_by_name (NULL, names[i]);
+    if (target != NULL)
+      gum_interceptor_attach (agent_linker_interceptor, target,
+          agent_linker_listener, NULL);
+  }
+  gum_interceptor_flush (agent_linker_interceptor);
+  agent_linker_installed = TRUE;
+#endif
+}
+
+void
+agent_linker_filter_remove (void)
+{
+#ifdef __linux__
+  if (!agent_linker_installed)
+    return;
+
+  if (agent_linker_interceptor != NULL && agent_linker_listener != NULL)
+    gum_interceptor_detach (agent_linker_interceptor, agent_linker_listener);
+  if (agent_linker_listener != NULL)
+  {
+    g_object_unref (agent_linker_listener);
+    agent_linker_listener = NULL;
+  }
+  if (agent_linker_callbacks != NULL)
+  {
+    g_hash_table_unref (agent_linker_callbacks);
+    agent_linker_callbacks = NULL;
+  }
+  agent_linker_interceptor = NULL;
+  agent_linker_base = NULL;
+  agent_linker_installed = FALSE;
+#endif
+}
+"""
+    agent_glue.write_text(glue_src, encoding="utf-8")
+    changed.append(("agent linker filter C", "subprojects/frida-core/lib/agent/agent-glue.c", 1))
+    print("  [ok] agent-glue.c linker filter appended")
+else:
+    print("  [ok] agent-glue.c linker filter already present")
+
+vala_src = agent_vala.read_text(encoding="utf-8")
+if AGENT_LINKER_MARK not in vala_src:
+    ns_anchor = "namespace Frida.Agent {"
+    ns_block = ns_anchor + r"""
+
+	[CCode (cname = "agent_linker_filter_install")]
+	private extern static void install_linker_filter (string? agent_path, void *base, size_t size);
+
+	[CCode (cname = "agent_linker_filter_remove")]
+	private extern static void remove_linker_filter ();
+
+	/* scllqk-agent-linker-filter */"""
+    if ns_anchor not in vala_src:
+        sys.exit("[FAIL] agent.vala namespace anchor missing")
+    vala_src = vala_src.replace(ns_anchor, ns_block, 1)
+    call_anchor = "this.agent_range = agent_range;"
+    call_block = call_anchor + "\n\t\t\tinstall_linker_filter (agent_path, agent_range.base, agent_range.size);"
+    if call_anchor not in vala_src:
+        sys.exit("[FAIL] agent.vala agent_range anchor missing")
+    vala_src = vala_src.replace(call_anchor, call_block, 1)
+    unload_anchor = "private async void perform_unload () {"
+    unload_block = unload_anchor + "\n\t\t\tremove_linker_filter ();"
+    if unload_anchor not in vala_src:
+        sys.exit("[FAIL] agent.vala perform_unload anchor missing")
+    vala_src = vala_src.replace(unload_anchor, unload_block, 1)
+    agent_vala.write_text(vala_src, encoding="utf-8")
+    changed.append(("agent linker filter vala", "subprojects/frida-core/lib/agent/agent.vala", 1))
+    print("  [ok] agent.vala linker filter wired")
+else:
+    print("  [ok] agent.vala linker filter already present")
+
 # ---------------------------------------------------------------------------
 print("==> [2/12] 线程名源码级（模式级特征一并清：-js-loop/-main-loop/pool-/gum-%d）")
 # ★ 2026-10：线程名不再用固定串，而是**运行时拟态** —— 从宿主进程已有线程名里
