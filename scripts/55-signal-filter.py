@@ -17,15 +17,11 @@ C_BLOCK = r'''
 #ifdef __linux__
 # include <signal.h>
 # include <string.h>
-# include <stdarg.h>
-# include <sys/syscall.h>
 # include <gum/guminterceptor.h>
 
 static GumInterceptor *agent_signal_interceptor = NULL;
 static gpointer agent_signal_sigaction = NULL;
 static gpointer agent_signal_original = NULL;
-static GumInterceptor *agent_syscall_interceptor = NULL;
-static gpointer agent_syscall_original = NULL;
 static gboolean agent_signal_installed = FALSE;
 
 static int
@@ -52,34 +48,6 @@ agent_signal_sigaction_replacement (int signum, const struct sigaction *act,
 
   return real_sigaction (signum, act, oldact);
 }
-static long
-agent_syscall_replacement (long number, ...)
-{
-  va_list ap;
-  unsigned long a1, a2, a3, a4, a5, a6;
-  long (*real_syscall) (long, ...) = (long (*) (long, ...)) agent_syscall_original;
-
-  va_start (ap, number);
-  a1 = va_arg (ap, unsigned long);
-  a2 = va_arg (ap, unsigned long);
-  a3 = va_arg (ap, unsigned long);
-  a4 = va_arg (ap, unsigned long);
-  a5 = va_arg (ap, unsigned long);
-  a6 = va_arg (ap, unsigned long);
-  va_end (ap);
-
-  if (number == SYS_rt_sigaction && a2 == 0 && a3 != 0 &&
-      (a1 == SIGTRAP || a1 == SIGBUS || a1 == SIGSEGV || a1 == SIGILL))
-  {
-    struct sigaction *oldact = (struct sigaction *) a3;
-    memset (oldact, 0, sizeof (*oldact));
-    oldact->sa_handler = SIG_DFL;
-    oldact->sa_flags = 0;
-    return 0;
-  }
-
-  return real_syscall (number, a1, a2, a3, a4, a5, a6);
-}
 #endif
 
 void
@@ -99,15 +67,6 @@ agent_signal_filter_install (void)
   agent_signal_interceptor = gum_interceptor_obtain ();
   gum_interceptor_replace (agent_signal_interceptor, target,
       agent_signal_sigaction_replacement, NULL, &agent_signal_original);
-
-  target = gum_module_find_export_by_name (NULL, "syscall");
-  if (target != NULL)
-  {
-    agent_syscall_interceptor = gum_interceptor_obtain ();
-    gum_interceptor_replace (agent_syscall_interceptor, target,
-        agent_syscall_replacement, NULL, &agent_syscall_original);
-  }
-
   gum_interceptor_flush (agent_signal_interceptor);
   agent_signal_installed = TRUE;
 #endif
@@ -121,10 +80,6 @@ agent_signal_filter_remove (void)
     return;
   if (agent_signal_interceptor != NULL && agent_signal_sigaction != NULL)
     gum_interceptor_revert (agent_signal_interceptor, agent_signal_sigaction);
-  if (agent_syscall_interceptor != NULL && agent_syscall_original != NULL)
-    gum_interceptor_revert (agent_syscall_interceptor, agent_syscall_original);
-  agent_syscall_interceptor = NULL;
-  agent_syscall_original = NULL;
   agent_signal_interceptor = NULL;
   agent_signal_sigaction = NULL;
   agent_signal_installed = FALSE;
