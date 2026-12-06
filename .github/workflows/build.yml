@@ -135,6 +135,8 @@ jobs:
           # 50 把 KPM text-shadow ABI 接到真实 frida-java-bridge 的 libart 补丁上
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
+          python3 scripts/54-restore-art-flags.py src/frida-mod
+          python3 scripts/54-restore-art-flags.py src/frida-mod --check
           # 51 system_server 的 launch-timeout 可选 hook 在 Android 14 会抛
           # invalid address；只包 system_server 这一处，不能吞 target 错误
           python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
