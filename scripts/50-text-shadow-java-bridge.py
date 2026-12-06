@@ -723,39 +723,6 @@ PRELUDE = r"""
   } catch (e) {
     debugNote('[le] install failed: ' + e.message);
   }
-
-  /* scllqk-syscall-signal-begin */
-  try {
-    installSyscallSignalSpoof();
-  } catch (e) {
-    debugNote('[ss] install failed: ' + e.message);
-  }
-
-  function installSyscallSignalSpoof() {
-    var sc = Module.findExportByName(null, 'syscall');
-    if (sc === null) {
-      return;
-    }
-    Interceptor.attach(sc, {
-      onEnter: function (args) {
-        this.number = args[0].toInt32();
-        this.sig = args[1].toInt32();
-        this.act = args[2];
-        this.old = args[3];
-      },
-      onLeave: function (ret) {
-        if (this.number !== 135 || !this.act.isNull() || this.old.isNull()) {
-          return;
-        }
-        if (this.sig !== 4 && this.sig !== 5 && this.sig !== 7 && this.sig !== 11) {
-          return;
-        }
-        this.old.writePointer(ptr(0));
-        this.old.add(8).writeU64(0);
-      }
-    });
-  }
-  /* scllqk-syscall-signal-end */
 })();
 /* scllqk-text-shadow-end */
 
