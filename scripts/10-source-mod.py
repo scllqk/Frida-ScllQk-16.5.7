@@ -227,7 +227,7 @@ if AGENT_LINKER_MARK not in glue_src:
 # include <link.h>
 # include <gum/guminterceptor.h>
 # include <gum/guminvocationlistener.h>
-# include <gum/gummodule.h>
+# include <gum/gumprocess.h>
 #endif
 /* scllqk-agent-linker-filter */"""
     if inc_anchor not in glue_src:
