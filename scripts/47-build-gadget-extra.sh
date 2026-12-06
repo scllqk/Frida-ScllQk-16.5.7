@@ -53,6 +53,7 @@ python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
 python3 scripts/54-restore-art-flags.py src/frida-mod
 python3 scripts/54-restore-art-flags.py src/frida-mod --check
+python3 scripts/55-signal-filter.py src/frida-mod
 make -C src/frida-mod/build -j"$(nproc)"
 
 echo "==> [7/9] 补刀链（30）+ 名字层 P2/P3（39/41）"

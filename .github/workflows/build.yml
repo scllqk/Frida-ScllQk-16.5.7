@@ -73,6 +73,9 @@ jobs:
       - name: Run source mod + VERIFY
         run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
+      - name: Hide signal handlers from sigaction queries
+        run: python3 scripts/55-signal-filter.py src/frida-mod
+
       - name: Relabel JS internals (P1)
         # gumjs 内部句柄 Frida._java/_objc/_swift 与 C 侧的 _loadJava/_loadObjC/_loadSwift
         # 一律换成身份词根，顺带把 "…by frida-gadget" 这条错误文案改掉。
