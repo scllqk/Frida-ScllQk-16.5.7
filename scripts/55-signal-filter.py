@@ -6,6 +6,7 @@ SIGTRAP/SIGBUS/SIGSEGV/SIGILL and then checks whether old.sa_handler points
 into an anonymous/memfd mapping.  We leave the real handlers installed but
 report SIG_DFL for those four signals on query.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -116,10 +117,11 @@ def main():
 
     v = vala.read_text(encoding="utf-8")
     if MARK not in v:
-        ns = "namespace Frida.Agent {"
-        if ns not in v:
+        m = re.search(r"namespace Frida\.[A-Za-z0-9_]+ \{", v)
+        if m is None:
             sys.exit("agent.vala namespace anchor missing")
-        v = v.replace(ns, ns + "\n" + VALA_EXTERN, 1)
+        ns = m.group(0)
+        v = v[:m.start()] + ns + "\n" + VALA_EXTERN + v[m.end():]
         call = "this.agent_range = agent_range;"
         if call not in v:
             sys.exit("agent.vala agent_range anchor missing")
