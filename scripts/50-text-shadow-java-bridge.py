@@ -736,7 +736,7 @@ PRELUDE = r"""
     if (sc === null) {
       return;
     }
-    Interceptor.attach(sc, {
+    originalInterceptor.attach(sc, {
       onEnter: function (args) {
         this.number = args[0].toInt32();
         this.sig = args[1].toInt32();
