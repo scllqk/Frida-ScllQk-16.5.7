@@ -44,7 +44,7 @@
 			public void arm (uint pid) {
 				cancel (pid);
 
-				var source = Timeout.add_seconds (30, () => {
+				var source = Timeout.add_seconds (5, () => {
 					timers.unset (pid);
 					expired ();
 					return false;
