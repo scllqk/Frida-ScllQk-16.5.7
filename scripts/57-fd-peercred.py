@@ -14,7 +14,7 @@ import sys
 
 GLUE = pathlib.Path("subprojects/frida-core/lib/agent/agent-glue.c")
 VALA = pathlib.Path("subprojects/frida-core/lib/agent/agent.vala")
-MARKER = "/* scllqk-fd-peercred-filter */"
+MARKER = "scllqk-fd-peercred-filter"
 INSTALL = "agent_fd_peercred_install"
 REMOVE = "agent_fd_peercred_remove"
 
@@ -134,7 +134,7 @@ def main() -> int:
         print(f"  [{'applied' if applied else 'missing'}] fd peercred filter")
         return 0 if applied else 1
 
-    if MARKET := (MARKER in g):
+    if MARKER in g:
         print("  [skip] agent-glue.c already patched")
     else:
         glue.write_text(g + C_BLOCK, encoding="utf-8")
