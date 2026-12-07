@@ -153,8 +153,9 @@ PRELUDE = r"""
   function isLibart(a) {
     try {
       var m = Process.findModuleByAddress(a);
-      // libc/linker pages are included for the linker-enumeration filter.
-      if (m === null || !/(^|\/)(lib(art|dvm|c)\.so|linker(64)?)$/.test(m.path)) {
+      // libc/linker/libdl pages are included for the linker-enumeration
+      // filter and for the Java bridge's libdl trampolines.
+      if (m === null || !/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path)) {
         return false;
       }
       var r = Process.findRangeByAddress(a);
