@@ -15,7 +15,7 @@ import sys
 
 PATH = pathlib.Path(
     "subprojects/frida-gum/gum/backend-posix/gumexceptor-posix.c")
-MARKER = "/* scllqk-sigtrap-passthrough */"
+MARKER = "scllqk-sigtrap-passthrough"
 
 OLD = """  const gint handled_signals[] = {
     SIGABRT,
