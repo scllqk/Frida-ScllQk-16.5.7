@@ -68,8 +68,9 @@ scl_libc_is_preloaded (void)
 
   if (g_file_get_contents ("/proc/self/cmdline", &cmdline, &len, NULL))
     {
-      skip = (strstr (cmdline, "system_server") != NULL) ||
-             (strstr (cmdline, "zygote") != NULL);
+      /* Zymbiote spawn briefly inherits the zygote cmdline; do not skip based
+       * on that.  Only system_server genuinely must keep its original text. */
+      skip = (strstr (cmdline, "system_server") != NULL);
       g_free (cmdline);
     }
 
