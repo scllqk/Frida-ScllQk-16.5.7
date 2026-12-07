@@ -1,0 +1,823 @@
+#!/usr/bin/env python3
+"""把 KPM text-shadow ABI 接到 frida-java-bridge 的真实 libart 补丁上。
+
+背景
+----
+`_agent(1).js` 里的 text-shadow 只覆盖它自己的 Java bridge；`scllqk-server` /
+`scllqk-agent.so` / gadget 实际使用的是构建期 npm 包 `frida-java-bridge`。
+本脚本在 `lib/android.js` 末尾注入一个自包含包装器，统一拦截：
+
+  * Interceptor.attach / Interceptor.replace  (libart 函数 hook)
+  * Interceptor.flush                        (补丁真正落盘后)
+  * Memory.patchCode                         (bridge 直接写 libart 的路径)
+
+顺序必须是：先保存 clean 页 -> unprotect（如果已保护）-> 执行原补丁 ->
+再调用 prctl(0x57580006, pid, page, patched_page, 4096) 写 shadow；
+
+只在 Linux/arm64/4K 页上启用；KPM 未加载或 ABI 返回错误时静默降级，
+Java hook 功能不受影响。
+
+用法:
+  python3 scripts/50-text-shadow-java-bridge.py <frida-mod源码树>
+  python3 scripts/50-text-shadow-java-bridge.py <frida-mod源码树> --check
+"""
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+MARK_BEGIN = "/* scllqk-text-shadow-begin */"
+MARK_END = "/* scllqk-text-shadow-end */"
+
+PRELUDE = r"""
+/* scllqk-text-shadow-begin */
+/*
+ * KPM text-shadow for frida-java-bridge, direct PATCH/RELEASE ABI.
+ *
+ * Do NOT use PR_TEXT_SHADOW_PROTECT.  That path copies a clean page and
+ * protects the whole page after Frida has already patched it.  The supported
+ * model is:
+ *
+ *   prctl(PR_WXSHADOW_PATCH, pid, addr, buf, len)
+ *   prctl(PR_WXSHADOW_RELEASE, pid, addr)
+ *
+ * KPM creates the shadow page, writes buf and activates it.  Before PATCH we
+ * must relocate every same-page LDR literal in the page: the Frida entry
+ * patch itself is exactly:
+ *
+ *   ldr x16, [pc,#8]
+ *   br  x16
+ *   .quad trampoline
+ *
+ * and under KPM the literal read would switch to the original view and the
+ * next fetch back to the shadow view forever (livelock).
+ */
+(function () {
+  if (Process.platform !== 'linux' || Process.arch !== 'arm64' || Process.pageSize !== 4096) {
+    return;
+  }
+  if (globalThis.__scllqkTextShadowInstalled) {
+    return;
+  }
+  var DEBUG = false;
+  try {
+    DEBUG = !!globalThis.__scllqkTextShadowDebug;
+  } catch (e) {}
+  function debugNote(msg) {
+    if (DEBUG) {
+      try { console.log(msg); } catch (e) {}
+    }
+  }
+
+  function readCmdline() {
+    try {
+      return File.readAllText('/proc/self/cmdline');
+    } catch (e) {
+      var open = new NativeFunction(Module.getExportByName(null, 'open'), 'int', ['pointer', 'int']);
+      var read = new NativeFunction(Module.getExportByName(null, 'read'), 'long', ['int', 'pointer', 'ulong']);
+      var close = new NativeFunction(Module.getExportByName(null, 'close'), 'int', ['int']);
+      var path = Memory.allocUtf8String('/proc/self/cmdline');
+      var fd = open(path, 0);
+      if (fd < 0) throw e;
+      try {
+        var buf = Memory.alloc(256);
+        var n = read(fd, buf, 255);
+        if (n <= 0) throw e;
+        return buf.readCString();
+      } finally {
+        close(fd);
+      }
+    }
+  }
+
+  try {
+    var cmdline = readCmdline();
+    if (cmdline.indexOf('system_server') !== -1 ||
+        cmdline.indexOf('zygote') !== -1) {
+      debugNote('skip preloaded');
+      return;
+    }
+  } catch (e) {
+    debugNote('skip unknown');
+    return;
+  }
+  globalThis.__scllqkTextShadowInstalled = true;
+
+  var PAGE = 4096;
+  var PAGE_MASK = ptr('0xfffffffffffff000');
+  var PR_WXSHADOW_PATCH = 0x57580006;
+  var PR_WXSHADOW_RELEASE = 0x57580008;
+  var MAP_PRIVATE = 2;
+  var MAP_ANON = 0x20;
+  var MAP_FIXED_NOREPLACE = 0x100000;
+  var PROT_RWX = 7;
+
+  var prctl;
+  var mmapFn = null;
+  var munmapFn = null;
+  try {
+    prctl = new NativeFunction(
+      Module.getExportByName(null, 'prctl'),
+      'int',
+      ['int', 'pointer', 'pointer', 'pointer', 'pointer']
+    );
+    var mmapPtr = Module.getExportByName(null, 'mmap');
+    if (mmapPtr !== null) {
+      mmapFn = new NativeFunction(mmapPtr, 'pointer',
+        ['pointer', 'ulong', 'int', 'int', 'int', 'int64']);
+    }
+    var munmapPtr = Module.getExportByName(null, 'munmap');
+    if (munmapPtr !== null) {
+      munmapFn = new NativeFunction(munmapPtr, 'int', ['pointer', 'ulong']);
+    }
+  } catch (e) {
+    return;
+  }
+
+  var active = new Set();
+  var dirty = new Set();
+  var originals = new Map();
+  var disabled = false;
+  var detaching = false;
+  var warned = false;
+  var linkerFilterCb = null;
+  var linkerAgentBase = null;
+  var linkerAgentPath = null;
+  var linkerCallbacks = new Map();
+
+  function pageOf(a) {
+    return ptr(a.toString()).and(PAGE_MASK);
+  }
+
+  function isLibart(a) {
+    try {
+      var m = Process.findModuleByAddress(a);
+      // libc/linker pages are included for the linker-enumeration filter.
+      if (m === null || !/(^|\/)(lib(art|dvm|c)\.so|linker(64)?)$/.test(m.path)) {
+        return false;
+      }
+      var r = Process.findRangeByAddress(a);
+      return r !== null && r.protection.indexOf('x') !== -1;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function readU32(bytes, off) {
+    return (bytes[off] |
+            (bytes[off + 1] << 8) |
+            (bytes[off + 2] << 16) |
+            (bytes[off + 3] << 24)) >>> 0;
+  }
+
+  function writeU32(bytes, off, value) {
+    bytes[off] = value & 0xff;
+    bytes[off + 1] = (value >>> 8) & 0xff;
+    bytes[off + 2] = (value >>> 16) & 0xff;
+    bytes[off + 3] = (value >>> 24) & 0xff;
+  }
+
+  function ptrNumber(p) {
+    return parseInt(p.toString(), 16);
+  }
+
+  function rememberOriginal(page) {
+    var key = page.toString();
+    if (!originals.has(key)) {
+      try {
+        originals.set(key, Memory.readByteArray(page, PAGE));
+      } catch (e) {
+      }
+    }
+  }
+
+  function pageIsOriginal(page) {
+    var key = page.toString();
+    var orig = originals.get(key);
+    if (orig === undefined) {
+      return false;
+    }
+    var now;
+    try {
+      now = Memory.readByteArray(page, PAGE);
+    } catch (e) {
+      return false;
+    }
+    var a = new Uint8Array(orig);
+    var b = new Uint8Array(now);
+    if (a.length !== PAGE || b.length !== PAGE) {
+      return false;
+    }
+    for (var i = 0; i < PAGE; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function kprctl(op, addr, buf, len) {
+    var r = prctl(op, ptr(0), addr, buf, len);
+    if (r < 0) {
+      r = prctl(op, ptr(Process.id), addr, buf, len);
+    }
+    return r;
+  }
+
+  function releasePage(page) {
+    kprctl(PR_WXSHADOW_RELEASE, page, ptr(0), ptr(0));
+  }
+
+  function restorePage(page) {
+    var key = page.toString();
+    var orig = originals.get(key);
+    if (orig === undefined) {
+      return;
+    }
+    try {
+      Memory.writeByteArray(page, orig);
+      debugNote('[ts] restored live page ' + key);
+    } catch (e) {
+      debugNote('[ts] restore live page failed ' + key);
+    }
+  }
+
+  function mmapNear(pc, size) {
+    if (mmapFn === null) {
+      return null;
+    }
+    var pageBase = Math.floor(pc / PAGE) * PAGE;
+    var limit = 0x8000000;
+    for (var d = 0; d <= limit; d += 0x10000) {
+      var candidates = [pageBase + d, pageBase - d];
+      for (var i = 0; i < candidates.length; i++) {
+        var want = candidates[i];
+        if (want < 0x10000) {
+          continue;
+        }
+        var p = mmapFn(ptr(want), size, PROT_RWX,
+          MAP_PRIVATE | MAP_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+        if (p.isNull() || p.equals(ptr('-1'))) {
+          continue;
+        }
+        var got = ptrNumber(p);
+        if (got !== want) {
+          // Kernel ignored MAP_FIXED_NOREPLACE; this address is not safe.
+          if (munmapFn !== null) {
+            munmapFn(p, size);
+          }
+          continue;
+        }
+        return p;
+      }
+    }
+    return null;
+  }
+
+  function allocNear(pc) {
+    var p = mmapNear(pc, PAGE);
+    if (p !== null) {
+      return p;
+    }
+    // Last resort: Frida's allocator.  It is only usable when it happens to
+    // be within the B range; the caller validates that.
+    try {
+      var raw = Memory.alloc(64);
+      var d = ptrNumber(raw) - pc;
+      if (d >= -0x8000000 && d <= 0x7fffffc) {
+        return raw;
+      }
+    } catch (e) {
+    }
+    return null;
+  }
+
+  function branchTo(pc, target) {
+    var off = target - pc;
+    if (off < -0x8000000 || off > 0x7fffffc || (off & 3) !== 0) {
+      return null;
+    }
+    return (0x14000000 | ((off >> 2) & 0x03ffffff)) >>> 0;
+  }
+
+  function ldrLiteralSize(insn) {
+    switch (insn & 0xff000000) {
+      case 0x18000000: return 4;   // LDR Wt
+      case 0x58000000: return 8;   // LDR Xt
+      case 0x1c000000: return 4;   // LDR St
+      case 0x5c000000: return 8;   // LDR Dt
+      case 0x9c000000: return 16;  // LDR Qt
+      default: return 0;
+    }
+  }
+
+  function ldrLiteralTarget(pc, insn) {
+    var imm = (insn >>> 5) & 0x7ffff;
+    if ((imm & 0x40000) !== 0) {
+      imm -= 0x80000;
+    }
+    return pc + imm * 4;
+  }
+
+  function ldrLiteralEncoding(insn, rt) {
+    var opc = (insn >>> 30) & 3;
+    if ((insn & 0x04000000) !== 0) {
+      return ((opc << 30) | 0x1c000000 | (2 << 5) | rt) >>> 0;
+    }
+    return ((opc << 30) | 0x18000000 | (2 << 5) | rt) >>> 0;
+  }
+
+  function writeTrampoline(tramp, pc, insn, target, size, pageBytes, pageBase) {
+    var rt = insn & 31;
+    var trampNum = ptrNumber(tramp);
+    var back = branchTo(trampNum + 4, pc + 4);
+    if (back === null) {
+      return false;
+    }
+    var t = new Uint8Array(32);
+    writeU32(t, 0, ldrLiteralEncoding(insn, rt));
+    writeU32(t, 4, back);
+    var dataOff = target - pageBase;
+    for (var i = 0; i < size; i += 4) {
+      writeU32(t, 8 + i, readU32(pageBytes, dataOff + i));
+    }
+    Memory.writeByteArray(tramp, t.buffer);
+    return true;
+  }
+
+  function relocateSamePageLdrs(page, pageBytes) {
+    var base = ptrNumber(page);
+    for (var off = 0; off < PAGE; off += 4) {
+      var insn = readU32(pageBytes, off);
+      var size = ldrLiteralSize(insn);
+      if (size === 0) {
+        continue;
+      }
+      var pc = base + off;
+      var target = ldrLiteralTarget(pc, insn);
+      if (target < base || target >= base + PAGE) {
+        continue;
+      }
+      var tramp = allocNear(pc);
+      if (tramp === null) {
+        debugNote('[ts] no near trampoline for ldr at ' + ptr(pc));
+        return false;
+      }
+      if (!writeTrampoline(tramp, pc, insn, target, size, pageBytes, base)) {
+        return false;
+      }
+      var b = branchTo(pc, ptrNumber(tramp));
+      if (b === null) {
+        return false;
+      }
+      writeU32(pageBytes, off, b);
+      debugNote('[ts] relocated ldr at ' + ptr(pc) + ' -> ' + tramp + ' size=' + size);
+    }
+    return true;
+  }
+
+  function patchPage(page) {
+    var key = page.toString();
+    var pageBytes;
+    try {
+      pageBytes = new Uint8Array(Memory.readByteArray(page, PAGE));
+    } catch (e) {
+      debugNote('[ts] read page failed ' + key);
+      return false;
+    }
+    if (!relocateSamePageLdrs(page, pageBytes)) {
+      debugNote('[ts] page needs relocation but no trampoline ' + key);
+      return false;
+    }
+    var buf = Memory.alloc(PAGE);
+    Memory.writeByteArray(buf, pageBytes.buffer);
+    // KPM binds the shadow page to the live page.  Put the live page back to
+    // the bytes Frida found before activating the shadow; doing this after
+    // PATCH makes KPM mark the new shadow DORMANT (write fault).
+    var orig = originals.get(key);
+    if (orig !== undefined) {
+      try {
+        Memory.writeByteArray(page, orig);
+      } catch (e) {
+        debugNote('[ts] restore live page before patch failed ' + key);
+      }
+    }
+    var r = kprctl(PR_WXSHADOW_PATCH, page, buf, ptr(PAGE));
+    if (r !== 0) {
+      console.log('[ts] PATCH failed page=' + key + ' ret=' + r);
+      if (orig !== undefined) {
+        try {
+          Memory.writeByteArray(page, pageBytes.buffer);
+        } catch (e) {
+        }
+      }
+      return false;
+    }
+    active.add(key);
+    debugNote('[ts] PATCH ' + key);
+    return true;
+  }
+
+  function prepare(addr, size) {
+    if (disabled || detaching) {
+      return;
+    }
+    var span = (size === undefined || size < 1) ? 1 : size;
+    var start = pageOf(addr);
+    var last = pageOf(ptr(addr.toString()).add(span - 1));
+    for (var page = start; page.compare(last) <= 0; page = page.add(PAGE)) {
+      if (!isLibart(page)) {
+        continue;
+      }
+      var key = page.toString();
+      rememberOriginal(page);
+      if (active.has(key)) {
+        releasePage(page);
+        active.delete(key);
+      }
+      dirty.add(key);
+    }
+  }
+
+  function addPc(addr) {
+    if (disabled || detaching) {
+      return;
+    }
+    var page = pageOf(addr);
+    if (!isLibart(page)) {
+      return;
+    }
+    var key = page.toString();
+    if (active.has(key)) {
+      releasePage(page);
+      active.delete(key);
+    }
+    dirty.add(key);
+  }
+
+  function addPcRange(addr, size) {
+    var span = (size === undefined || size < 1) ? 1 : size;
+    var start = pageOf(addr);
+    var last = pageOf(ptr(addr.toString()).add(span - 1));
+    for (var page = start; page.compare(last) <= 0; page = page.add(PAGE)) {
+      addPc(page);
+    }
+  }
+
+  function flushDirty() {
+    if (disabled || detaching) {
+      return;
+    }
+    var pages = Array.from(dirty);
+    for (var i = 0; i < pages.length; i++) {
+      var page = ptr(pages[i]);
+      if (!isLibart(page)) {
+        dirty.delete(pages[i]);
+        continue;
+      }
+      var key = page.toString();
+      if (active.has(key)) {
+        // Compare against the live original view, not the active shadow view.
+        releasePage(page);
+        active.delete(key);
+      }
+      if (pageIsOriginal(page)) {
+        dirty.delete(pages[i]);
+        debugNote('[ts] skip restored original page ' + key);
+        continue;
+      }
+      if (!patchPage(page)) {
+        // Do not mark the whole wrapper unavailable: one page may be missing
+        // near trampoline memory while other hooks are still protectable.
+        dirty.delete(pages[i]);
+      } else {
+        dirty.delete(pages[i]);
+      }
+    }
+  }
+
+  function cloneGlobal(orig, overrides) {
+    var out = {};
+    var names = Object.getOwnPropertyNames(orig);
+    for (var i = 0; i < names.length; i++) {
+      var name = names[i];
+      if (overrides[name] === undefined) {
+        try {
+          var desc = Object.getOwnPropertyDescriptor(orig, name);
+          if (desc !== undefined && desc.get !== undefined) {
+            (function (n) {
+              Object.defineProperty(out, n, {
+                enumerable: true,
+                get: function () { return orig[n]; }
+              });
+            })(name);
+          } else {
+            out[name] = orig[name];
+          }
+        } catch (e) {
+          out[name] = orig[name];
+        }
+      }
+    }
+    var keys = Object.getOwnPropertyNames(overrides);
+    for (var j = 0; j < keys.length; j++) {
+      out[keys[j]] = overrides[keys[j]];
+    }
+    return out;
+  }
+
+  function isAgentModulePath(path) {
+    if (path === null || path === undefined || path.length === 0) {
+      return false;
+    }
+    if (linkerAgentPath !== null && path === linkerAgentPath) {
+      return true;
+    }
+    // The agent is normally loaded from /memfd:<identity> (deleted), and
+    // proccloak hides it from Process.enumerateModules(), so match the memfd
+    // path directly as well.
+    return /(^|\/)(lib)?frida[-_]agent|scllqk[-_]agent|^\/memfd:/i.test(path);
+  }
+
+  function installLinkerEnumFilter() {
+    // Only arm64/4K is supported by the text-shadow path.
+    if (Process.platform !== 'linux' || Process.arch !== 'arm64' || Process.pageSize !== 4096) {
+      return;
+    }
+    try {
+      var mods = Process.enumerateModules();
+      for (var i = 0; i < mods.length; i++) {
+        var m = mods[i];
+        var blob = (m.name || '') + ' ' + (m.path || '');
+        if (/(^|\/)(lib)?frida[-_]agent|scllqk[-_]agent/i.test(blob)) {
+          linkerAgentBase = m.base;
+          linkerAgentPath = m.path;
+          break;
+        }
+      }
+    } catch (e) {
+    }
+
+    linkerFilterCb = new NativeCallback(function (info, size, data) {
+      try {
+        var namePtr = info.add(8).readPointer();
+        if (!namePtr.isNull() && isAgentModulePath(namePtr.readUtf8String())) {
+          return 0;
+        }
+        if (linkerAgentBase !== null && info.readPointer().equals(linkerAgentBase)) {
+          return 0;
+        }
+      } catch (e) {
+      }
+      var key = data.toString();
+      var userCb = linkerCallbacks.get(key);
+      if (userCb === undefined) {
+        return 0;
+      }
+      return userCb(info, size, data);
+    }, 'int', ['pointer', 'ulong', 'pointer']);
+
+    var names = ['dl_iterate_phdr', '__dl_iterate_phdr'];
+    var installed = 0;
+    for (var n = 0; n < names.length; n++) {
+      var addr = null;
+      try {
+        addr = Module.findExportByName(null, names[n]);
+      } catch (e) {
+        addr = null;
+      }
+      if (addr === null) {
+        debugNote('[le] skip missing ' + names[n]);
+        continue;
+      }
+      try {
+        Interceptor.attach(addr, {
+          onEnter: function (args) {
+            try {
+              var userCb = new NativeFunction(args[0], 'int', ['pointer', 'ulong', 'pointer']);
+              linkerCallbacks.set(args[1].toString(), userCb);
+              args[0] = linkerFilterCb;
+            } catch (e) {
+              debugNote('[le] attach enter failed');
+            }
+          },
+          onLeave: function (args) {
+            try {
+              linkerCallbacks.delete(args[1].toString());
+            } catch (e) {
+            }
+          }
+        });
+        installed++;
+      } catch (e) {
+        debugNote('[le] attach failed ' + names[n] + ': ' + e.message);
+      }
+    }
+    if (installed !== 0) {
+      try {
+        Interceptor.flush();
+      } catch (e) {
+      }
+    }
+    debugNote('[le] installed=' + installed + ' agent=' + String(linkerAgentPath));
+  }
+
+  var originalInterceptor = Interceptor;
+  var interceptorWrapper = cloneGlobal(originalInterceptor, {
+    attach: function (target, callbacks, data) {
+      var addr;
+      try {
+        addr = ptr(target.toString());
+      } catch (e) {
+        return originalInterceptor.attach(target, callbacks, data);
+      }
+      prepare(addr, 16);
+      var result;
+      try {
+        result = originalInterceptor.attach(target, callbacks, data);
+      } catch (e) {
+        dirty.clear();
+        throw e;
+      }
+      addPc(addr);
+      return result;
+    },
+    replace: function (target, replacement, data) {
+      var addr;
+      try {
+        addr = ptr(target.toString());
+      } catch (e) {
+        return originalInterceptor.replace(target, replacement, data);
+      }
+      prepare(addr, 16);
+      var result;
+      try {
+        result = originalInterceptor.replace(target, replacement, data);
+      } catch (e) {
+        dirty.clear();
+        throw e;
+      }
+      addPc(addr);
+      return result;
+    },
+    flush: function () {
+      var result = originalInterceptor.flush();
+      flushDirty();
+      return result;
+    },
+    detachAll: function () {
+      detaching = true;
+      var result = originalInterceptor.detachAll();
+      function releaseAllPages() {
+        try {
+          active.forEach(function (key) {
+            var page = ptr(key);
+            releasePage(page);
+            restorePage(page);
+          });
+        } catch (e) {
+        }
+        active.clear();
+        dirty.clear();
+      }
+      // Frida's detachAll can trigger a late flush after restoring the live
+      // page; release once now and once after it settles so the shadow page
+      // cannot survive the session with stale trampolines.
+      releaseAllPages();
+      try {
+        setTimeout(function () {
+          releaseAllPages();
+          detaching = false;
+        }, 250);
+      } catch (e) {
+        detaching = false;
+      }
+      return result;
+    }
+  });
+
+  var originalMemory = Memory;
+  var memoryWrapper = cloneGlobal(originalMemory, {
+    patchCode: function (address, size, code) {
+      prepare(address, size);
+      var result;
+      try {
+        result = originalMemory.patchCode(address, size, code);
+      } catch (e) {
+        dirty.clear();
+        throw e;
+      }
+      addPcRange(address, size);
+      flushDirty();
+      return result;
+    }
+  });
+
+  globalThis.Interceptor = interceptorWrapper;
+  globalThis.Memory = memoryWrapper;
+  debugNote('[ts] patch wrapper installed');
+
+  try {
+    installLinkerEnumFilter();
+  } catch (e) {
+    debugNote('[le] install failed: ' + e.message);
+  }
+})();
+/* scllqk-text-shadow-end */
+
+"""
+
+
+def find_android_js(tree: Path):
+    build = tree / "build"
+    if not build.exists():
+        sys.exit(f"✗ 找不到构建目录: {build}（先跑一次 20-build.sh）")
+    found = sorted(build.rglob("frida-java-bridge/lib/android.js"))
+    # 只保留 node_modules 里的运行时代码，避免命中源码/临时树
+    found = [p for p in found if "node_modules" in p.parts]
+    if not found:
+        sys.exit("✗ 没找到 node_modules/frida-java-bridge/lib/android.js")
+    return found
+
+
+def inject_one(path: Path) -> bool:
+    src = path.read_text(encoding="utf-8")
+    if MARK_BEGIN in src:
+        return False
+    if "module.exports = {" not in src:
+        sys.exit(f"✗ {path} 结构不符（没有 module.exports），拒绝注入")
+    if "Memory.patchCode" not in src:
+        sys.exit(f"✗ {path} 没有 Memory.patchCode，版本可能不符")
+    idx = src.index("module.exports = {")
+    out = src[:idx] + PRELUDE + "\n" + src[idx:]
+    path.write_text(out, encoding="utf-8")
+    return True
+
+
+def drop_stale_runtime(files):
+    """node_modules 不是 ninja 依赖；改完必须删 runtime 产物强制重编。"""
+    deleted = 0
+    seen = set()
+    for js in files:
+        # .../runtime.bundle.p/node_modules/frida-java-bridge/lib/android.js
+        runtime = js.parents[3] if len(js.parents) > 3 else None
+        if runtime is None or runtime.name != "runtime.bundle.p":
+            continue
+        gumjs = runtime.parent
+        if gumjs in seen:
+            continue
+        seen.add(gumjs)
+        for name in ("gumquickscript-runtime.h", "gumv8script-runtime.h",
+                     "gumcmodule-runtime.h", "runtime.bundle"):
+            for p in gumjs.rglob(name):
+                p.unlink()
+                deleted += 1
+        for outdir in ("out-qjs", "out-v8"):
+            for p in gumjs.rglob(outdir):
+                if p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+                    deleted += 1
+    return deleted
+
+
+def check_one(path: Path):
+    src = path.read_text(encoding="utf-8")
+    for needle in (MARK_BEGIN, MARK_END, "0x57580006", "0x57580008",
+                   "globalThis.Interceptor", "patchCode: function"):
+        if needle not in src:
+            sys.exit(f"✗ {path} 缺少 {needle}")
+    subprocess.run(["node", "--check", str(path)], check=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("tree", type=Path)
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+
+    files = find_android_js(args.tree.resolve())
+    changed = 0
+    for p in files:
+        if args.check:
+            check_one(p)
+            print(f"[ok] {p}")
+        else:
+            if inject_one(p):
+                changed += 1
+                print(f"[inject] {p}")
+            else:
+                print(f"[skip] {p}")
+    if not args.check:
+        for p in files:
+            check_one(p)
+        if changed:
+            deleted = drop_stale_runtime(files)
+            print(f"删除 runtime 中间产物 {deleted} 项 —— make 会强制重编 Java bridge")
+        print(f"完成: {changed}/{len(files)} 个 android.js 注入 text-shadow 包装")
+    else:
+        print(f"检查完成: {len(files)} 个 android.js")
+
+
+if __name__ == "__main__":
+    main()
