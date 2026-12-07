@@ -87,10 +87,11 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
 
   clean = g_malloc (SCL_PAGE);
   /* PR_WXSHADOW_PATCH reads the user buffer through a single PTE and
-   * rejects buffers crossing a page.  g_malloc is not page aligned, so use
-   * an aligned allocation for the 4096-byte patched-page buffer. */
-  patched = NULL;
-  if (posix_memalign ((void **) &patched, SCL_PAGE, SCL_PAGE) != 0)
+   * rejects buffers crossing a page.  Map a page-aligned buffer instead of
+   * handing it a possibly-unaligned heap allocation. */
+  patched = mmap (NULL, SCL_PAGE, PROT_READ | PROT_WRITE,
+      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (patched == MAP_FAILED)
     {
       g_free (clean);
       close (fd);
@@ -128,7 +129,7 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
   scl_shadow_pages[scl_shadow_page_count++] = page;
 
 beach:
-  free (patched);
+  (void) munmap (patched, SCL_PAGE);
   g_free (clean);
   close (fd);
 }
