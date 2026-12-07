@@ -51,6 +51,7 @@ C_BLOCK = r'''
 static unsigned long scl_shadow_pages[SCL_MAX_PAGES];
 static unsigned int scl_shadow_page_count = 0;
 static gboolean scl_shadow_installed = FALSE;
+static guint scl_refresh_source = 0;
 
 static gboolean
 scl_text_shadow_target (const char * name)
@@ -110,7 +111,11 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
     goto beach;
 
   memcpy (patched, (void *) page, SCL_PAGE);
-  if (memcmp (clean, patched, SCL_PAGE) == 0)
+  /* libdl is clean at agent start but the Java bridge patches it later.
+   * Always create its shadow, even when the live page currently matches
+   * disk; otherwise wxshadow has no page to hide at Java.perform time. */
+  if (memcmp (clean, patched, SCL_PAGE) == 0 &&
+      strstr (path, "/libdl.so") == NULL)
     goto beach;
 
   if (mprotect ((void *) page, SCL_PAGE,
@@ -134,7 +139,17 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
       goto beach;
     }
 
-  scl_shadow_pages[scl_shadow_page_count++] = page;
+  if (scl_shadow_page_count < SCL_MAX_PAGES)
+    {
+      unsigned int i;
+      for (i = 0; i < scl_shadow_page_count; i++)
+        {
+          if (scl_shadow_pages[i] == page)
+            break;
+        }
+      if (i == scl_shadow_page_count)
+        scl_shadow_pages[scl_shadow_page_count++] = page;
+    }
 
 beach:
   (void) munmap (patched, SCL_PAGE);
@@ -142,28 +157,11 @@ beach:
   close (fd);
 }
 
-void
-agent_libc_text_shadow_install (void)
+static void
+scl_scan_libc_pages (void)
 {
   FILE * f;
   char line[512];
-  long mode;
-
-  if (scl_shadow_installed)
-    return;
-  scl_shadow_installed = TRUE;
-
-  if (getpagesize () != (int) SCL_PAGE)
-    return;
-  if (scl_libc_is_preloaded ())
-    return;
-
-  /* GET_TLB_MODE only exists while wxshadow is loaded.  Do not touch the
-   * live page before this succeeds; a failed PATCH would leave Frida's
-   * inline hooks removed. */
-  mode = syscall (SYS_prctl, SCL_WX_GET_TLB_MODE, 0UL, 0UL, 0UL, 0UL);
-  if (mode < 0)
-    return;
 
   f = fopen ("/proc/self/maps", "r");
   if (f == NULL)
@@ -199,10 +197,50 @@ agent_libc_text_shadow_install (void)
   fclose (f);
 }
 
+static gboolean
+scl_refresh_libc_shadow (gpointer user_data)
+{
+  (void) user_data;
+  scl_scan_libc_pages ();
+  return G_SOURCE_CONTINUE;
+}
+
+void
+agent_libc_text_shadow_install (void)
+{
+  long mode;
+
+  if (scl_shadow_installed)
+    return;
+  scl_shadow_installed = TRUE;
+
+  if (getpagesize () != (int) SCL_PAGE)
+    return;
+  if (scl_libc_is_preloaded ())
+    return;
+
+  /* GET_TLB_MODE only exists while wxshadow is loaded.  Do not touch the
+   * live page before this succeeds; a failed PATCH would leave Frida's
+   * inline hooks removed. */
+  mode = syscall (SYS_prctl, SCL_WX_GET_TLB_MODE, 0UL, 0UL, 0UL, 0UL);
+  if (mode < 0)
+    return;
+
+  scl_scan_libc_pages ();
+  if (scl_refresh_source == 0)
+    scl_refresh_source = g_timeout_add (500, scl_refresh_libc_shadow, NULL);
+}
+
 void
 agent_libc_text_shadow_remove (void)
 {
   unsigned int i;
+
+  if (scl_refresh_source != 0)
+    {
+      g_source_remove (scl_refresh_source);
+      scl_refresh_source = 0;
+    }
 
   for (i = 0; i < scl_shadow_page_count; i++)
     (void) syscall (SYS_prctl, SCL_WX_RELEASE, 0UL,
