@@ -160,6 +160,11 @@ jobs:
           # 52 优先用页对齐 ADRP 跳板，避免 KPM shadow 页上的同页 literal livelock
           python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
           python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
+          # 55 隐藏 Frida 注册的 SIGTRAP/SIGBUS/SIGSEGV/SIGILL handler（文章 03）
+          python3 scripts/55-signal-filter.py src/frida-mod
+          # 57 隐藏控制 socket 的 SO_PEERCRED root 身份（一剑封喉 fd 检测）
+          python3 scripts/57-fd-peercred.py src/frida-mod
+          python3 scripts/57-fd-peercred.py src/frida-mod --check
           cd src/frida-mod/build
           make -j"$(nproc)"
 
