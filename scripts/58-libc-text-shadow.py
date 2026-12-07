@@ -53,6 +53,13 @@ static unsigned int scl_shadow_page_count = 0;
 static gboolean scl_shadow_installed = FALSE;
 
 static gboolean
+scl_text_shadow_target (const char * name)
+{
+  return strstr (name, "/libc.so") != NULL ||
+         strstr (name, "/libdl.so") != NULL;
+}
+
+static gboolean
 scl_libc_is_preloaded (void)
 {
   gchar *cmdline = NULL;
@@ -178,7 +185,7 @@ agent_libc_text_shadow_install (void)
       p = name;
       while (*p == ' ' || *p == '\t')
         p++;
-      if (*p == '\0' || strstr (p, "/libc.so") == NULL)
+      if (*p == '\0' || !scl_text_shadow_target (p))
         continue;
 
       page = start & ~(SCL_PAGE - 1);
