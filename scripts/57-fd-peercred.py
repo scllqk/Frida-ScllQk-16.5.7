@@ -152,18 +152,15 @@ def main() -> int:
             sys.exit("agent.vala linker extern anchor missing")
         v = v.replace(extern_anchor, extern_block, 1)
 
-        call_anchor = (
-            "install_linker_filter (agent_path, "
-            "(void *) agent_range.base_address, agent_range.size);")
+        call_anchor = "this.agent_range = agent_range;"
         if call_anchor not in v:
-            sys.exit("agent.vala linker install anchor missing")
-        v = v.replace(call_anchor, call_anchor + "\n\t\t\tinstall_fd_peercred_filter ();", 1)
+            sys.exit("agent.vala agent_range install anchor missing")
+        v = v.replace(call_anchor,
+            call_anchor + "\n\t\t\tinstall_fd_peercred_filter ();", 1)
 
-        unload_anchor = (
-            "private async void perform_unload () {\n"
-            "\t\t\tremove_linker_filter ();")
+        unload_anchor = "private async void perform_unload () {"
         if unload_anchor not in v:
-            sys.exit("agent.vala linker remove anchor missing")
+            sys.exit("agent.vala perform_unload anchor missing")
         v = v.replace(unload_anchor,
             unload_anchor + "\n\t\t\tremove_fd_peercred_filter ();", 1)
         vala.write_text(v, encoding="utf-8")
