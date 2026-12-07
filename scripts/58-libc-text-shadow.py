@@ -80,7 +80,7 @@ scl_libc_is_preloaded (void)
 
 static void
 scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
-    const char * path)
+    const char * path, gboolean force_libdl)
 {
   unsigned char * clean;
   unsigned char * patched;
@@ -112,10 +112,9 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
 
   memcpy (patched, (void *) page, SCL_PAGE);
   /* libdl is clean at agent start but the Java bridge patches it later.
-   * Always create its shadow, even when the live page currently matches
-   * disk; otherwise wxshadow has no page to hide at Java.perform time. */
-  if (memcmp (clean, patched, SCL_PAGE) == 0 &&
-      strstr (path, "/libdl.so") == NULL)
+   * Force its first shadow at install time; refresh must not re-PATCH a
+   * clean live page or it would overwrite the Java bridge's shadow. */
+  if (memcmp (clean, patched, SCL_PAGE) == 0 && !force_libdl)
     goto beach;
 
   if (mprotect ((void *) page, SCL_PAGE,
@@ -158,7 +157,7 @@ beach:
 }
 
 static void
-scl_scan_libc_pages (void)
+scl_scan_libc_pages (gboolean force_libdl)
 {
   FILE * f;
   char line[512];
@@ -191,7 +190,8 @@ scl_scan_libc_pages (void)
       if (page < start)
         page += SCL_PAGE;
       for (; page + SCL_PAGE <= end; page += SCL_PAGE)
-        scl_libc_shadow_page (page, offset + (page - start), p);
+        scl_libc_shadow_page (page, offset + (page - start), p,
+            force_libdl && strstr (p, "/libdl.so") != NULL);
     }
 
   fclose (f);
@@ -201,7 +201,7 @@ static gboolean
 scl_refresh_libc_shadow (gpointer user_data)
 {
   (void) user_data;
-  scl_scan_libc_pages ();
+  scl_scan_libc_pages (FALSE);
   return G_SOURCE_CONTINUE;
 }
 
@@ -226,7 +226,7 @@ agent_libc_text_shadow_install (void)
   if (mode < 0)
     return;
 
-  scl_scan_libc_pages ();
+  scl_scan_libc_pages (TRUE);
   if (scl_refresh_source == 0)
     scl_refresh_source = g_timeout_add (500, scl_refresh_libc_shadow, NULL);
 }
