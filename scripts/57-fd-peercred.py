@@ -159,10 +159,13 @@ def main() -> int:
             sys.exit("agent.vala linker install anchor missing")
         v = v.replace(call_anchor, call_anchor + "\n\t\t\tinstall_fd_peercred_filter ();", 1)
 
-        unload_anchor = "remove_linker_filter ();"
+        unload_anchor = (
+            "private async void perform_unload () {\n"
+            "\t\t\tremove_linker_filter ();")
         if unload_anchor not in v:
             sys.exit("agent.vala linker remove anchor missing")
-        v = v.replace(unload_anchor, unload_anchor + "\n\t\t\tremove_fd_peercred_filter ();", 1)
+        v = v.replace(unload_anchor,
+            unload_anchor + "\n\t\t\tremove_fd_peercred_filter ();", 1)
         vala.write_text(v, encoding="utf-8")
         print("  [ok] agent.vala fd peercred filters wired")
     else:
