@@ -36,6 +36,7 @@ C_BLOCK = r'''
 # include <errno.h>
 # include <fcntl.h>
 # include <stdio.h>
+# include <stdlib.h>
 # include <string.h>
 # include <unistd.h>
 # include <sys/mman.h>
@@ -85,7 +86,16 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
     return;
 
   clean = g_malloc (SCL_PAGE);
-  patched = g_malloc (SCL_PAGE);
+  /* PR_WXSHADOW_PATCH reads the user buffer through a single PTE and
+   * rejects buffers crossing a page.  g_malloc is not page aligned, so use
+   * an aligned allocation for the 4096-byte patched-page buffer. */
+  patched = NULL;
+  if (posix_memalign ((void **) &patched, SCL_PAGE, SCL_PAGE) != 0)
+    {
+      g_free (clean);
+      close (fd);
+      return;
+    }
 
   if (pread (fd, clean, SCL_PAGE, (off_t) file_offset) != (ssize_t) SCL_PAGE)
     goto beach;
@@ -118,7 +128,7 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
   scl_shadow_pages[scl_shadow_page_count++] = page;
 
 beach:
-  g_free (patched);
+  free (patched);
   g_free (clean);
   close (fd);
 }
