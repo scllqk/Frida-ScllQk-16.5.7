@@ -73,6 +73,13 @@ jobs:
       - name: Run source mod + VERIFY
         run: python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 
+      - name: Unlink agent from dynamic linker link_map
+        # 01: _r_debug.r_map / dlinfo / manual l_next traversal, installed at
+        # agent bootstrap rather than after Java.perform.
+        run: |
+          python3 scripts/59-linker-unlink.py src/frida-mod
+          python3 scripts/59-linker-unlink.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
