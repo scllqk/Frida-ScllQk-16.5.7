@@ -116,48 +116,12 @@ jobs:
           python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod
           python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod --check
 
-      - name: Keep all Gum code pages mapped on detach
-        # 07: comprehensive fix — reserved batches (0x7e80...) stay mapped too.
+      - name: Keep the injected agent mapped after detach
+        # 10: root-cause fix — loader.c dlclose() unmaps the agent code pages
+        # the inline-hook trampolines branch into. Keep it resident instead.
         run: |
-          python3 scripts/67-keep-code-pages-mapped.py src/frida-mod
-          python3 scripts/67-keep-code-pages-mapped.py src/frida-mod --check
-
-      - name: Skip interceptor deinit on detach (diagnostic)
-        # 08: test whether detach unmaps via gum_deinit -> interceptor deinit.
-        run: |
-          python3 scripts/68-skip-interceptor-deinit.py src/frida-mod
-          python3 scripts/68-skip-interceptor-deinit.py src/frida-mod --check
-
-      - name: No-op gum_memory_free/release (diagnostic)
-        # 09: nuclear — prevent ALL frida-gum munmap.
-        run: |
-          python3 scripts/69-noop-memory-free.py src/frida-mod
-          python3 scripts/69-noop-memory-free.py src/frida-mod --check
-
-      - name: Diagnose detach unmap in frida-core
-        run: |
-          python3 - << 'PYEOF'
-          from pathlib import Path
-          root = Path("src/frida-mod")
-          hits = []
-          for p in root.rglob("*"):
-              if not p.is_file(): continue
-              if p.suffix not in (".c",".cc",".cpp",".vala",".h"): continue
-              try: txt = p.read_text(errors="ignore")
-              except: continue
-              low = txt.lower()
-              if "detach" in low and ("munmap" in low or "memory_release" in low or "memory_free" in low):
-                  hits.append(str(p.relative_to(root)))
-          for h in sorted(set(hits)): print(h)
-          PYEOF
-          echo "===== bootstrapper.c detach/unmap lines ====="
-          grep -n "detach\|munmap\|memory_release\|memory_free\|gum_deinit\|dlclose\|unmap" subprojects/frida-core/src/linux/helpers/bootstrapper.c || echo "NONE-bs"
-          echo "===== scllqk-helper-backend.vala detach/unmap lines ====="
-          grep -n "detach\|munmap\|memory_release\|memory_free\|gum_deinit\|dlclose\|unmap" subprojects/frida-core/src/linux/scllqk-helper-backend.vala || echo "NONE-shb"
-          echo "===== ls helpers ====="
-          ls subprojects/frida-core/src/linux/helpers/ 2>/dev/null | head
-          echo "===== ls linux ====="
-          ls subprojects/frida-core/src/linux/ 2>/dev/null | head
+          python3 scripts/70-agent-no-dlclose.py src/frida-mod
+          python3 scripts/70-agent-no-dlclose.py src/frida-mod --check
 
       - name: Let the target app handle SIGTRAP
         run: |
