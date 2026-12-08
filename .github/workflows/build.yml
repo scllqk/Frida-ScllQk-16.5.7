@@ -116,6 +116,12 @@ jobs:
           python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod
           python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod --check
 
+      - name: Keep all Gum code pages mapped on detach
+        # 07: comprehensive fix — reserved batches (0x7e80...) stay mapped too.
+        run: |
+          python3 scripts/67-keep-code-pages-mapped.py src/frida-mod
+          python3 scripts/67-keep-code-pages-mapped.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
