@@ -25,13 +25,14 @@ on_invoke_trampoline instead of agent code.
 
 Marker: scllqk-73-quiescent
 """
+import re
 import sys
 from pathlib import Path
 
 MARK = "scllqk-73-quiescent"
 
-DECL_ANCHOR = """GUM_API gboolean gum_interceptor_flush (GumInterceptor * self);
-"""
+DECL_PATTERN = re.compile(
+    r"GUM_API\s+gboolean\s+gum_interceptor_flush\s*\(\s*GumInterceptor\s*\*\s*self\s*\)\s*;")
 
 DECL_NEW = """GUM_API gboolean gum_interceptor_flush (GumInterceptor * self);
 /* scllqk-73-quiescent: TRUE when no thread has an active invocation on this
@@ -42,9 +43,8 @@ GUM_API gboolean gum_interceptor_is_quiescent (GumInterceptor * self,
     gpointer function_address);
 """
 
-IMPL_ANCHOR = """GumInvocationContext *
-gum_interceptor_get_current_invocation (void)
-"""
+IMPL_PATTERN = re.compile(
+    r"GumInvocationContext\s*\*\s*\ngum_interceptor_get_current_invocation\s*\(\s*void\s*\)")
 
 IMPL_NEW = """/* scllqk-73-quiescent */
 gboolean
@@ -111,18 +111,26 @@ def main():
         return
 
     if not h_done:
-        if DECL_ANCHOR not in h_src:
-            sys.exit("[73] declaration anchor not found in guminterceptor.h")
-        h_src = h_src.replace(DECL_ANCHOR, DECL_NEW, 1)
+        m = DECL_PATTERN.search(h_src)
+        if m is None:
+            sys.exit(
+                f"[73] declaration anchor not found in {h_path}"
+                f" (flush declared: {'gum_interceptor_flush' in h_src})")
+        h_src = h_src[:m.start()] + m.group(0) + "\n" + DECL_NEW[len(
+            "GUM_API gboolean gum_interceptor_flush (GumInterceptor * self);\n"):] + h_src[m.end():]
         h_path.write_text(h_src, encoding="utf-8")
-        print(f"[73] [ok] declared gum_interceptor_is_quiescent in {h_path.name}")
+        print(f"[73] [ok] declared gum_interceptor_is_quiescent in {h_path}")
 
     if not c_done:
-        if IMPL_ANCHOR not in c_src:
-            sys.exit("[73] implementation anchor not found in guminterceptor.c")
-        c_src = c_src.replace(IMPL_ANCHOR, IMPL_NEW, 1)
+        m = IMPL_PATTERN.search(c_src)
+        if m is None:
+            sys.exit(
+                f"[73] implementation anchor not found in {c_path}"
+                f" (get_current_invocation: "
+                f"{'gum_interceptor_get_current_invocation' in c_src})")
+        c_src = c_src[:m.start()] + IMPL_NEW + c_src[m.end():]
         c_path.write_text(c_src, encoding="utf-8")
-        print(f"[73] [ok] defined gum_interceptor_is_quiescent in {c_path.name}")
+        print(f"[73] [ok] defined gum_interceptor_is_quiescent in {c_path}")
 
 
 if __name__ == "__main__":
