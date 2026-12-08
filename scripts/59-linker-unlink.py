@@ -35,6 +35,9 @@ C_BLOCK = r'''
 #  define RTLD_DI_LINKMAP 2
 # endif
 
+extern void agent_linker_filter_install (const char * agent_path, void * base,
+    size_t size);
+
 static gboolean scl_linker_unlinked = FALSE;
 static struct link_map *scl_linker_self = NULL;
 static struct link_map *scl_linker_prev = NULL;
@@ -76,6 +79,11 @@ agent_linker_unlink_install (void)
     return;
   if (info.dli_fname == NULL || strncmp (info.dli_fname, "/memfd:", 7) != 0)
     return;
+
+  /* Android bionic does not export dlinfo()/_r_debug, so the public
+   * dl_iterate_phdr path is the only reachable linker enumeration.  Install
+   * the agent-level filter here, before any script runs. */
+  agent_linker_filter_install (NULL, info.dli_fbase, 0);
 
   head = scl_linker_head ();
   for (cur = head; cur != NULL; cur = cur->l_next)
