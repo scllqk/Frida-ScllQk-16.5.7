@@ -128,6 +128,12 @@ jobs:
           python3 scripts/68-skip-interceptor-deinit.py src/frida-mod
           python3 scripts/68-skip-interceptor-deinit.py src/frida-mod --check
 
+      - name: No-op gum_memory_free/release (diagnostic)
+        # 09: nuclear — prevent ALL frida-gum munmap.
+        run: |
+          python3 scripts/69-noop-memory-free.py src/frida-mod
+          python3 scripts/69-noop-memory-free.py src/frida-mod --check
+
       - name: Diagnose detach unmap in frida-core
         run: |
           python3 - << 'PYEOF'
