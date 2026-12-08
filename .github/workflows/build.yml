@@ -145,7 +145,7 @@ jobs:
           for h in sorted(set(hits)): print(h)
           PYEOF
           echo "===== find bootstrapper ====="
-          find subprojects/frida-core -name 'bootstrapper*' 2>/dev/null
+          find subprojects/frida-core -name 'bootstrapper*' 2>/dev/null || true
           echo "===== grep detach+unmap in all frida-core .c/.vala ====="
           grep -rl "detach" subprojects/frida-core/src 2>/dev/null | xargs grep -l "munmap\|memory_release\|memory_free" 2>/dev/null || echo "NONE"
 
