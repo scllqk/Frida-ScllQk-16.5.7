@@ -31,12 +31,35 @@ C_BLOCK = r'''
 # include <stdint.h>
 # include <string.h>
 
-extern struct r_debug _r_debug;
+# ifndef RTLD_DI_LINKMAP
+#  define RTLD_DI_LINKMAP 2
+# endif
 
 static gboolean scl_linker_unlinked = FALSE;
 static struct link_map *scl_linker_self = NULL;
 static struct link_map *scl_linker_prev = NULL;
 static struct link_map *scl_linker_next = NULL;
+static void *scl_linker_handle = NULL;
+typedef int (* scl_dlinfo_t) (void * handle, int request, void * arg);
+static scl_dlinfo_t scl_dlinfo = NULL;
+
+static struct link_map *
+scl_linker_head (void)
+{
+  struct link_map * head = NULL;
+
+  if (scl_linker_handle == NULL)
+    scl_linker_handle = dlopen (NULL, RTLD_NOW);
+  if (scl_linker_handle == NULL)
+    return NULL;
+  if (scl_dlinfo == NULL)
+    scl_dlinfo = (scl_dlinfo_t) dlsym (RTLD_DEFAULT, "dlinfo");
+  if (scl_dlinfo == NULL)
+    return NULL;
+  if (scl_dlinfo (scl_linker_handle, RTLD_DI_LINKMAP, &head) != 0)
+    return NULL;
+  return head;
+}
 
 void
 agent_linker_unlink_install (void)
@@ -44,6 +67,7 @@ agent_linker_unlink_install (void)
   Dl_info info;
   struct link_map * cur;
   struct link_map * prev = NULL;
+  struct link_map * head;
 
   if (scl_linker_unlinked)
     return;
@@ -53,24 +77,21 @@ agent_linker_unlink_install (void)
   if (info.dli_fname == NULL || strncmp (info.dli_fname, "/memfd:", 7) != 0)
     return;
 
-  for (cur = _r_debug.r_map; cur != NULL; cur = cur->l_next)
+  head = scl_linker_head ();
+  for (cur = head; cur != NULL; cur = cur->l_next)
   {
     if ((void *) (uintptr_t) cur->l_addr == info.dli_fbase)
       break;
     prev = cur;
   }
-  if (cur == NULL)
+  if (cur == NULL || prev == NULL)
     return;
 
   scl_linker_self = cur;
   scl_linker_prev = prev;
   scl_linker_next = cur->l_next;
 
-  if (prev != NULL)
-    prev->l_next = cur->l_next;
-  else
-    _r_debug.r_map = cur->l_next;
-
+  prev->l_next = cur->l_next;
   if (cur->l_next != NULL)
     cur->l_next->l_prev = prev;
 
@@ -87,12 +108,7 @@ agent_linker_unlink_remove (void)
 
   scl_linker_self->l_prev = scl_linker_prev;
   scl_linker_self->l_next = scl_linker_next;
-
-  if (scl_linker_prev != NULL)
-    scl_linker_prev->l_next = scl_linker_self;
-  else
-    _r_debug.r_map = scl_linker_self;
-
+  scl_linker_prev->l_next = scl_linker_self;
   if (scl_linker_next != NULL)
     scl_linker_next->l_prev = scl_linker_self;
 
