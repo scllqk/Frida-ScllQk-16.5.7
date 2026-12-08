@@ -80,20 +80,26 @@ agent_signal_filter_remove (void)
     return;
   if (agent_signal_interceptor != NULL && agent_signal_sigaction != NULL)
   {
-    gum_interceptor_revert (agent_signal_interceptor, agent_signal_sigaction);
-    /* scllqk-73-drain-before-unload: revert() restores the original bytes
-     * synchronously, but the trampoline slice is only destroyed once no thread
-     * is inside it (usage counter gate). gum_interceptor_flush() returns TRUE
-     * exactly when pending_destroy_tasks is empty, i.e. the teardown is
-     * complete. Loop until then so no in-flight invocation can branch into
-     * agent code after the .so is unmapped. 2s timeout as a safety net.
-     * Zero footprint: no new mappings/threads/files, only a short detach wait. */
+    /* scllqk-73-quiescent-drain: order matters.
+     * (1) Give threads that already branched into the trampoline time to reach
+     *     begin_invocation, where the usage counter is taken. */
+    g_usleep (2000);
+    /* (2) Wait until no thread holds an active invocation. A thread that has
+     *     already read the old replacement_function pointer keeps the counter
+     *     above zero until it leaves, so this removes precisely that window. */
     guint waited = 0;
-    while (!gum_interceptor_flush (agent_signal_interceptor) && waited < 2000)
+    while (!gum_interceptor_is_quiescent (agent_signal_interceptor,
+        agent_signal_sigaction) && waited < 2000)
     {
       g_usleep (1000);
       waited++;
     }
+    /* (3) Revert: arrivals after this read replacement_function == NULL and
+     *     fall back to on_invoke_trampoline instead of agent code. */
+    gum_interceptor_revert (agent_signal_interceptor, agent_signal_sigaction);
+    /* (4) Cover the last-arrival window: a thread that already latched the old
+     *     next_hop but had not branched yet. */
+    g_usleep (2000);
   }
   agent_signal_interceptor = NULL;
   agent_signal_sigaction = NULL;

@@ -38,6 +38,7 @@ C_BLOCK = r'''
 static GumInterceptor *agent_signal_syscall_interceptor = NULL;
 static GumInvocationListener *agent_signal_syscall_listener = NULL;
 static gboolean agent_signal_syscall_installed = FALSE;
+static gpointer agent_signal_syscall_target = NULL;
 static struct sigaction agent_signal_syscall_scratch;
 
 static gboolean agent_signal_syscall_is_target (int signum);
@@ -107,15 +108,32 @@ agent_signal_syscall_install (void)
     return;
 
   agent_signal_syscall_interceptor = gum_interceptor_obtain ();
+  /* scllqk-73: NULL on_leave. Passing an empty on_leave made
+   * will_trap_on_leave TRUE (guminterceptor.c:1577), which kept the usage
+   * counter elevated for the whole duration of every syscall -- a blocked
+   * futex/epoll thread would hold it for seconds. With NULL the counter is
+   * released at the end of the enter phase instead. */
   agent_signal_syscall_listener = gum_make_call_listener (
-      agent_signal_syscall_on_enter, agent_signal_syscall_on_leave, NULL, NULL);
+      agent_signal_syscall_on_enter, NULL, NULL, NULL);
 
   for (i = 0; i < G_N_ELEMENTS (names); i++)
   {
-    gpointer target = gum_module_find_export_by_name (NULL, names[i]);
+    /* scllqk-73: resolve against libc explicitly.
+     * gum_module_find_export_by_name(NULL, ..) is dlsym(RTLD_DEFAULT, ..)
+     * (gumprocess-linux.c:2161), which can land on a main-program stub
+     * instead of the libc export, silently disabling the hook. */
+    gpointer target = gum_module_find_export_by_name ("libc.so", names[i]);
+    if (target == NULL)
+      target = gum_module_find_export_by_name ("libc.so.6", names[i]);
+    if (target == NULL)
+      target = gum_module_find_export_by_name (NULL, names[i]);
     if (target != NULL)
+    {
       gum_interceptor_attach (agent_signal_syscall_interceptor, target,
           agent_signal_syscall_listener, NULL);
+      if (agent_signal_syscall_target == NULL)
+        agent_signal_syscall_target = target;
+    }
   }
   gum_interceptor_flush (agent_signal_syscall_interceptor);
   agent_signal_syscall_installed = TRUE;
@@ -132,24 +150,26 @@ agent_signal_syscall_remove (void)
   if (agent_signal_syscall_interceptor != NULL &&
       agent_signal_syscall_listener != NULL)
   {
+    /* scllqk-73-quiescent-drain: order matters.
+     * (1) Let threads already inside the trampoline take the usage counter. */
+    g_usleep (2000);
+    /* (2) Wait until no thread holds an active invocation on this target, so
+     *     no thread is left that already read the old dispatch state. */
+    if (agent_signal_syscall_target != NULL)
+    {
+      guint waited = 0;
+      while (!gum_interceptor_is_quiescent (agent_signal_syscall_interceptor,
+          agent_signal_syscall_target) && waited < 2000)
+      {
+        g_usleep (1000);
+        waited++;
+      }
+    }
+    /* (3) Detach: arrivals after this see no listener. */
     gum_interceptor_detach (agent_signal_syscall_interceptor,
         agent_signal_syscall_listener);
-    /* scllqk-73-drain-before-unload: syscall(2) is one of the hottest paths in
-     * libc, so at detach time several threads may already be inside our
-     * trampoline. detach() removes the listener and restores the original
-     * bytes synchronously, but the trampoline slice is destroyed only when its
-     * usage counter drops to zero. gum_interceptor_flush() returns TRUE when
-     * pending_destroy_tasks is empty, i.e. no thread is left inside. Loop
-     * until then so nobody can branch into agent code after the .so is
-     * unmapped. 2s timeout as a safety net.
-     * Zero footprint: no new mappings/threads/files, only a short detach wait. */
-    guint waited = 0;
-    while (!gum_interceptor_flush (agent_signal_syscall_interceptor) &&
-        waited < 2000)
-    {
-      g_usleep (1000);
-      waited++;
-    }
+    /* (4) Cover the last-arrival window. */
+    g_usleep (2000);
   }
   if (agent_signal_syscall_listener != NULL)
   {

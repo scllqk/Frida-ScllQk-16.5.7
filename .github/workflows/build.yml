@@ -104,6 +104,14 @@ jobs:
           python3 scripts/64-memfd-deflector-thunk.py src/frida-mod
           python3 scripts/64-memfd-deflector-thunk.py src/frida-mod --check
 
+      - name: Add Gum.Interceptor.is_quiescent (quiescence check for safe unload)
+        # 73: flush() only reports the destroy queue; the real "nobody is
+        # inside" signal is trampoline_usage_counter. Expose it so 55/60 can
+        # wait for quiescence before reverting and unmapping agent code.
+        run: |
+          python3 scripts/73-quiescent-api.py src/frida-mod
+          python3 scripts/73-quiescent-api.py src/frida-mod --check
+
       - name: Restore RX after Interceptor patches
         # 05d: do not leave patched target pages RWX on RWX systems.
         run: |
