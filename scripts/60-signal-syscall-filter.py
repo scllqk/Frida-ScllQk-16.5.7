@@ -38,24 +38,12 @@ C_BLOCK = r'''
 static GumInterceptor *agent_signal_syscall_interceptor = NULL;
 static GumInvocationListener *agent_signal_syscall_listener = NULL;
 static gboolean agent_signal_syscall_installed = FALSE;
+static struct sigaction agent_signal_syscall_scratch;
+
+static gboolean agent_signal_syscall_is_target (int signum);
 
 static void
 agent_signal_syscall_on_enter (GumInvocationContext * context,
-    gpointer user_data)
-{
-  (void) context;
-  (void) user_data;
-}
-
-static gboolean
-agent_signal_syscall_is_target (int signum)
-{
-  return signum == SIGTRAP || signum == SIGBUS ||
-      signum == SIGSEGV || signum == SIGILL;
-}
-
-static void
-agent_signal_syscall_on_leave (GumInvocationContext * context,
     gpointer user_data)
 {
   long nr;
@@ -84,10 +72,28 @@ agent_signal_syscall_on_leave (GumInvocationContext * context,
   if (!agent_signal_syscall_is_target (signum))
     return;
 
+  /* Give the kernel a scratch buffer, and leave the caller's struct as
+   * SIG_DFL.  This avoids needing a set-return-value API on Gum 16.5.7. */
   memset (oldact, 0, sizeof (*oldact));
   oldact->sa_handler = SIG_DFL;
   oldact->sa_flags = 0;
-  gum_invocation_context_set_return_value (context, 0);
+  gum_invocation_context_replace_nth_argument (context, 3,
+      &agent_signal_syscall_scratch);
+}
+
+static void
+agent_signal_syscall_on_leave (GumInvocationContext * context,
+    gpointer user_data)
+{
+  (void) context;
+  (void) user_data;
+}
+
+static gboolean
+agent_signal_syscall_is_target (int signum)
+{
+  return signum == SIGTRAP || signum == SIGBUS ||
+      signum == SIGSEGV || signum == SIGILL;
 }
 
 void
