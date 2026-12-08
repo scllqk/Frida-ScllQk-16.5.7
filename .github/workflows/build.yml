@@ -92,6 +92,12 @@ jobs:
           python3 scripts/62-memfd-code-pages.py src/frida-mod
           python3 scripts/62-memfd-code-pages.py src/frida-mod --check
 
+      - name: Restore RX after Gum code patches
+        # 05b: do not leave patched anonymous pages RWX.
+        run: |
+          python3 scripts/63-patch-code-restore-rx.py src/frida-mod
+          python3 scripts/63-patch-code-restore-rx.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
