@@ -128,6 +128,23 @@ jobs:
           python3 scripts/68-skip-interceptor-deinit.py src/frida-mod
           python3 scripts/68-skip-interceptor-deinit.py src/frida-mod --check
 
+      - name: Diagnose detach unmap in frida-core
+        run: |
+          python3 - << 'PYEOF'
+          from pathlib import Path
+          root = Path("src/frida-mod")
+          hits = []
+          for p in root.rglob("*"):
+              if not p.is_file(): continue
+              if p.suffix not in (".c",".cc",".cpp",".vala",".h"): continue
+              try: txt = p.read_text(errors="ignore")
+              except: continue
+              low = txt.lower()
+              if "detach" in low and ("munmap" in low or "memory_release" in low or "memory_free" in low):
+                  hits.append(str(p.relative_to(root)))
+          for h in sorted(set(hits)): print(h)
+          PYEOF
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
