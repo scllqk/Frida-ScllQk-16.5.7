@@ -13,6 +13,7 @@ Only an entry whose l_addr equals dladdr(self).dli_fbase and whose name is a
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -120,7 +121,7 @@ def main() -> int:
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()
 
-    root = args.root.resolve() / "subprojects" / "frida-core"
+    root = args.root.resolve()
     glue = root / GLUE
     vala = root / VALA
     for path in (glue, vala):
@@ -146,10 +147,11 @@ def main() -> int:
         print("[ok] agent linker unlink C")
 
     if MARK not in v:
-        ns_anchor = "namespace Frida.Agent {"
-        if ns_anchor not in v:
+        m = re.search(r"namespace Frida\.[A-Za-z0-9_]+ \{", v)
+        if m is None:
             sys.exit("agent.vala namespace anchor missing")
-        v = v.replace(ns_anchor, ns_anchor + "\n" + VALA_BLOCK, 1)
+        ns = m.group(0)
+        v = v[:m.end()] + "\n" + VALA_BLOCK + v[m.end():]
 
         call_anchor = "this.agent_range = agent_range;"
         if call_anchor not in v:
