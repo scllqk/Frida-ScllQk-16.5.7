@@ -86,6 +86,12 @@ jobs:
           python3 scripts/60-signal-syscall-filter.py src/frida-mod
           python3 scripts/60-signal-syscall-filter.py src/frida-mod --check
 
+      - name: Make Gum code pages memfd-backed
+        # 05: anonymous RWX code pages -> /memfd:qvhhqbwp, hidden by proccloak.
+        run: |
+          python3 scripts/62-memfd-code-pages.py src/frida-mod
+          python3 scripts/62-memfd-code-pages.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
