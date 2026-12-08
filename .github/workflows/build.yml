@@ -113,33 +113,33 @@ jobs:
       - name: Defer trampoline release on detach (use-after-unmap fix)
         # 06: detach no longer munmaps trampolines; release deferred to exit_mmap.
         run: |
-          python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod
-          python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod --check
+          # python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod
+          # python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod --check
 
       - name: Keep all Gum code pages mapped on detach
         # 07: code slices / reserved batches (0x7e80...) stay mapped.
         run: |
-          python3 scripts/67-keep-code-pages-mapped.py src/frida-mod
-          python3 scripts/67-keep-code-pages-mapped.py src/frida-mod --check
+          # python3 scripts/67-keep-code-pages-mapped.py src/frida-mod
+          # python3 scripts/67-keep-code-pages-mapped.py src/frida-mod --check
 
       - name: Skip interceptor deinit on detach
         # 08: no gum_deinit -> interceptor deinit unmap.
         run: |
-          python3 scripts/68-skip-interceptor-deinit.py src/frida-mod
-          python3 scripts/68-skip-interceptor-deinit.py src/frida-mod --check
+          # python3 scripts/68-skip-interceptor-deinit.py src/frida-mod
+          # python3 scripts/68-skip-interceptor-deinit.py src/frida-mod --check
 
       - name: No-op gum_memory_free/release
         # 09: prevent Gum-side munmap (memfd/mem allocation teardown).
         run: |
-          python3 scripts/69-noop-memory-free.py src/frida-mod
-          python3 scripts/69-noop-memory-free.py src/frida-mod --check
+          # python3 scripts/69-noop-memory-free.py src/frida-mod
+          # python3 scripts/69-noop-memory-free.py src/frida-mod --check
 
       - name: Keep the injected agent mapped after detach
         # 10: loader.c dlclose() unmaps the agent code pages trampolines
         # branch into. Keep it resident instead.
         run: |
-          python3 scripts/70-agent-no-dlclose.py src/frida-mod
-          python3 scripts/70-agent-no-dlclose.py src/frida-mod --check
+          # python3 scripts/70-agent-no-dlclose.py src/frida-mod
+          # python3 scripts/70-agent-no-dlclose.py src/frida-mod --check
 
       - name: Patch prebuilt loader-arm64.bin so it never dlclose()s the agent
         # 71: CRITICAL. frida-core's meson does:

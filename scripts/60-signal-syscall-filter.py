@@ -131,16 +131,26 @@ agent_signal_syscall_remove (void)
 
   if (agent_signal_syscall_interceptor != NULL &&
       agent_signal_syscall_listener != NULL)
+  {
     gum_interceptor_detach (agent_signal_syscall_interceptor,
         agent_signal_syscall_listener);
-  /* scllqk-73-drain-before-unload: syscall() is one of the hottest paths in
-   * libc, so at detach time another thread may already have branched into our
-   * trampoline and be running this listener. Byte restore is synchronous, but
-   * those in-flight invocations still finish by returning into agent code.
-   * If the agent .so is unmapped while they run, they branch into freed pages
-   * -> SIGSEGV. The listener body is microseconds; 50ms is a wide margin.
-   * Zero footprint: no new mappings/threads/files, just a short detach pause. */
-  g_usleep (50000);
+    /* scllqk-73-drain-before-unload: syscall(2) is one of the hottest paths in
+     * libc, so at detach time several threads may already be inside our
+     * trampoline. detach() removes the listener and restores the original
+     * bytes synchronously, but the trampoline slice is destroyed only when its
+     * usage counter drops to zero. gum_interceptor_flush() returns TRUE when
+     * pending_destroy_tasks is empty, i.e. no thread is left inside. Loop
+     * until then so nobody can branch into agent code after the .so is
+     * unmapped. 2s timeout as a safety net.
+     * Zero footprint: no new mappings/threads/files, only a short detach wait. */
+    guint waited = 0;
+    while (!gum_interceptor_flush (agent_signal_syscall_interceptor) &&
+        waited < 2000)
+    {
+      g_usleep (1000);
+      waited++;
+    }
+  }
   if (agent_signal_syscall_listener != NULL)
   {
     g_object_unref (agent_signal_syscall_listener);

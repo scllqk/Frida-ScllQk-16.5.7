@@ -79,11 +79,22 @@ agent_signal_filter_remove (void)
   if (!agent_signal_installed)
     return;
   if (agent_signal_interceptor != NULL && agent_signal_sigaction != NULL)
+  {
     gum_interceptor_revert (agent_signal_interceptor, agent_signal_sigaction);
-  /* scllqk-73-drain-before-unload: same reasoning as the syscall filter --
-   * let any in-flight invocation that already branched into the trampoline
-   * finish before the agent .so gets unmapped. */
-  g_usleep (50000);
+    /* scllqk-73-drain-before-unload: revert() restores the original bytes
+     * synchronously, but the trampoline slice is only destroyed once no thread
+     * is inside it (usage counter gate). gum_interceptor_flush() returns TRUE
+     * exactly when pending_destroy_tasks is empty, i.e. the teardown is
+     * complete. Loop until then so no in-flight invocation can branch into
+     * agent code after the .so is unmapped. 2s timeout as a safety net.
+     * Zero footprint: no new mappings/threads/files, only a short detach wait. */
+    guint waited = 0;
+    while (!gum_interceptor_flush (agent_signal_interceptor) && waited < 2000)
+    {
+      g_usleep (1000);
+      waited++;
+    }
+  }
   agent_signal_interceptor = NULL;
   agent_signal_sigaction = NULL;
   agent_signal_installed = FALSE;
