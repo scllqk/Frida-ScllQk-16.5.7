@@ -74,12 +74,17 @@ gum_interceptor_get_current_invocation (void)
 
 def find_files(root: Path):
     out = {}
+    # rglob also matches the gumjs cmodule stub headers under
+    # bindings/gumjs/runtime/cmodule/gum/, which mirror the public headers
+    # without the C API. Pin to the real Gum source tree instead.
     for p in root.rglob("guminterceptor.h"):
-        if p.parent.name == "gum":
+        if p.parent.name == "gum" and p.parent.parent.name == "frida-gum":
             out["h"] = p
+            break
     for p in root.rglob("guminterceptor.c"):
-        if p.parent.name == "gum":
+        if p.parent.name == "gum" and p.parent.parent.name == "frida-gum":
             out["c"] = p
+            break
     return out
 
 
