@@ -144,10 +144,10 @@ jobs:
                   hits.append(str(p.relative_to(root)))
           for h in sorted(set(hits)): print(h)
           PYEOF
-          echo "===== find bootstrapper ====="
-          find subprojects/frida-core -name 'bootstrapper*' 2>/dev/null || true
-          echo "===== grep detach+unmap in all frida-core .c/.vala ====="
-          grep -rl "detach" subprojects/frida-core/src 2>/dev/null | xargs grep -l "munmap\|memory_release\|memory_free" 2>/dev/null || echo "NONE"
+          echo "===== bootstrapper.c: lines with detach/unmap/munmap/release/free/gum_deinit/dlclose ====="
+          grep -n "detach\|munmap\|memory_release\|memory_free\|gum_deinit\|dlclose\|unmap" subprojects/frida-core/src/linux/helpers/bootstrapper.c || echo "NONE-bs"
+          echo "===== scllqk-helper-backend.vala: same ====="
+          grep -n "detach\|munmap\|memory_release\|memory_free\|gum_deinit\|dlclose\|unmap" subprojects/frida-core/src/linux/scllqk-helper-backend.vala || echo "NONE-shb"
 
       - name: Let the target app handle SIGTRAP
         run: |
