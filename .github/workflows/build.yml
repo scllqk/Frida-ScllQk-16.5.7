@@ -83,8 +83,9 @@ jobs:
       - name: Cover raw rt_sigaction syscall queries
         # 03: syscall(SYS_rt_sigaction, sig, NULL, &old, 8) bypasses 55.
         run: |
-          python3 scripts/60-signal-syscall-filter.py src/frida-mod
-          python3 scripts/60-signal-syscall-filter.py src/frida-mod --check
+          # 诊断性禁用 60（二分 detach 崩溃）：agent 内部 syscall hook
+          # python3 scripts/60-signal-syscall-filter.py src/frida-mod
+          # python3 scripts/60-signal-syscall-filter.py src/frida-mod --check
 
       - name: Make Gum code pages memfd-backed
         # 05: anonymous RWX code pages -> /memfd:qvhhqbwp, hidden by proccloak.
@@ -225,11 +226,12 @@ jobs:
           # invalid address；只包 system_server 这一处，不能吞 target 错误
           python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
           python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod --check
-          # 52 诊断性禁用（二分定位 detach 崩溃）：保留脚本，本轮不应用
-          # python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
-          # python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
+          # 52 优先用页对齐 ADRP 跳板，避免 KPM shadow 页上的同页 literal livelock
+          python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
+          python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
           # 55 隐藏 Frida 注册的 SIGTRAP/SIGBUS/SIGSEGV/SIGILL handler（文章 03）
-          python3 scripts/55-signal-filter.py src/frida-mod
+          # 诊断性禁用 55（二分 detach 崩溃）：agent 内部 sigaction hook
+          # python3 scripts/55-signal-filter.py src/frida-mod
           # 57 隐藏控制 socket 的 SO_PEERCRED root 身份（一剑封喉 fd 检测）
           python3 scripts/57-fd-peercred.py src/frida-mod
           python3 scripts/57-fd-peercred.py src/frida-mod --check
