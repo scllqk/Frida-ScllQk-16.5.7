@@ -152,8 +152,9 @@ jobs:
         # still inside 55/60's sigaction/syscall hook trampolines cannot
         # branch into unmapped code. No new mappings/threads/files.
         run: |
-          python3 scripts/71-patch-loader-bin.py src/frida-mod
-          python3 scripts/71-patch-loader-bin.py src/frida-mod --check
+          # 71 诊断性禁用：改用 55/60 的 drain-before-unload（零常驻）
+          # python3 scripts/71-patch-loader-bin.py src/frida-mod
+          # python3 scripts/71-patch-loader-bin.py src/frida-mod --check
 
       - name: Keep the agent Gum/GLib runtime alive (no deinit on detach)
         # 72: with 71 the agent .so stays mapped, so 55/60's hook trampolines
@@ -163,8 +164,9 @@ jobs:
         # trampolines call into -> SIGABRT. Keep the runtime initialized;
         # 55/60 already reverted their hooks, so app behaviour is unchanged.
         run: |
-          python3 scripts/72-keep-runtime-alive.py src/frida-mod
-          python3 scripts/72-keep-runtime-alive.py src/frida-mod --check
+          # 72 诊断性禁用：改用 55/60 的 drain-before-unload（零常驻）
+          # python3 scripts/72-keep-runtime-alive.py src/frida-mod
+          # python3 scripts/72-keep-runtime-alive.py src/frida-mod --check
 
       - name: Let the target app handle SIGTRAP
         run: |

@@ -133,6 +133,14 @@ agent_signal_syscall_remove (void)
       agent_signal_syscall_listener != NULL)
     gum_interceptor_detach (agent_signal_syscall_interceptor,
         agent_signal_syscall_listener);
+  /* scllqk-73-drain-before-unload: syscall() is one of the hottest paths in
+   * libc, so at detach time another thread may already have branched into our
+   * trampoline and be running this listener. Byte restore is synchronous, but
+   * those in-flight invocations still finish by returning into agent code.
+   * If the agent .so is unmapped while they run, they branch into freed pages
+   * -> SIGSEGV. The listener body is microseconds; 50ms is a wide margin.
+   * Zero footprint: no new mappings/threads/files, just a short detach pause. */
+  g_usleep (50000);
   if (agent_signal_syscall_listener != NULL)
   {
     g_object_unref (agent_signal_syscall_listener);

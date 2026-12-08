@@ -80,6 +80,10 @@ agent_signal_filter_remove (void)
     return;
   if (agent_signal_interceptor != NULL && agent_signal_sigaction != NULL)
     gum_interceptor_revert (agent_signal_interceptor, agent_signal_sigaction);
+  /* scllqk-73-drain-before-unload: same reasoning as the syscall filter --
+   * let any in-flight invocation that already branched into the trampoline
+   * finish before the agent .so gets unmapped. */
+  g_usleep (50000);
   agent_signal_interceptor = NULL;
   agent_signal_sigaction = NULL;
   agent_signal_installed = FALSE;
