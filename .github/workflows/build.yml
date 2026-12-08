@@ -144,6 +144,8 @@ jobs:
                   hits.append(str(p.relative_to(root)))
           for h in sorted(set(hits)): print(h)
           PYEOF
+          echo "===== bootstrapper.c detach/munmap lines ====="
+          grep -n "detach\|munmap\|memory_release\|memory_free\|gum_deinit\|dlclose\|unmap" subprojects/frida-core/src/linux/helpers/bootstrapper.c
 
       - name: Let the target app handle SIGTRAP
         run: |
