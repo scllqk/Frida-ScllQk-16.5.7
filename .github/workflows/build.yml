@@ -155,6 +155,17 @@ jobs:
           python3 scripts/71-patch-loader-bin.py src/frida-mod
           python3 scripts/71-patch-loader-bin.py src/frida-mod --check
 
+      - name: Keep the agent Gum/GLib runtime alive (no deinit on detach)
+        # 72: with 71 the agent .so stays mapped, so 55/60's hook trampolines
+        # still branch into valid code. But agent teardown ran
+        # _frida_agent_environment_deinit -> gum_shutdown/glib_shutdown/
+        # gum_deinit_embedded, destroying the Gum TLS/interceptor state those
+        # trampolines call into -> SIGABRT. Keep the runtime initialized;
+        # 55/60 already reverted their hooks, so app behaviour is unchanged.
+        run: |
+          python3 scripts/72-keep-runtime-alive.py src/frida-mod
+          python3 scripts/72-keep-runtime-alive.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
