@@ -110,6 +110,12 @@ jobs:
           python3 scripts/65-interceptor-restore-rx.py src/frida-mod
           python3 scripts/65-interceptor-restore-rx.py src/frida-mod --check
 
+      - name: Defer trampoline release on detach (use-after-unmap fix)
+        # 06: detach no longer munmaps trampolines; release deferred to exit_mmap.
+        run: |
+          python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod
+          python3 scripts/66-detach-defer-trampoline-release.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
