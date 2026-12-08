@@ -104,6 +104,12 @@ jobs:
           python3 scripts/64-memfd-deflector-thunk.py src/frida-mod
           python3 scripts/64-memfd-deflector-thunk.py src/frida-mod --check
 
+      - name: Restore RX after Interceptor patches
+        # 05d: do not leave patched target pages RWX on RWX systems.
+        run: |
+          python3 scripts/65-interceptor-restore-rx.py src/frida-mod
+          python3 scripts/65-interceptor-restore-rx.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
