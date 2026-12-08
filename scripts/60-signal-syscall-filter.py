@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""03: cover raw syscall(SYS_rt_sigaction) queries, not only libc sigaction().
+
+55 already spoofs sigaction() for SIGTRAP/SIGBUS/SIGSEGV/SIGILL.  A detector
+can bypass it with syscall(__NR_rt_sigaction, sig, NULL, &old, 8).  This hook
+rewrites that raw query to SIG_DFL on leave, without touching the real handler.
+
+The kernel still has Frida's handlers installed; only the query result is
+changed, matching 55's behavior.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+GLUE = Path("subprojects/frida-core/lib/agent/agent-glue.c")
+VALA = Path("subprojects/frida-core/lib/agent/agent.vala")
+MARK = "/* scllqk-signal-syscall-filter */"
+INSTALL = "agent_signal_syscall_install"
+REMOVE = "agent_signal_syscall_remove"
+
+C_BLOCK = r'''
+/* scllqk-signal-syscall-filter */
+#ifdef __linux__
+# include <signal.h>
+# include <string.h>
+# include <sys/syscall.h>
+# include <gum/guminterceptor.h>
+
+# if defined(SYS_rt_sigaction)
+#  define SCL_RT_SIGACTION SYS_rt_sigaction
+# elif defined(__NR_rt_sigaction)
+#  define SCL_RT_SIGACTION __NR_rt_sigaction
+# endif
+
+static GumInterceptor *agent_signal_syscall_interceptor = NULL;
+static GumInvocationListener *agent_signal_syscall_listener = NULL;
+static gboolean agent_signal_syscall_installed = FALSE;
+
+static void
+agent_signal_syscall_on_enter (GumInvocationContext * context,
+    gpointer user_data)
+{
+  (void) context;
+  (void) user_data;
+}
+
+static gboolean
+agent_signal_syscall_is_target (int signum)
+{
+  return signum == SIGTRAP || signum == SIGBUS ||
+      signum == SIGSEGV || signum == SIGILL;
+}
+
+static void
+agent_signal_syscall_on_leave (GumInvocationContext * context,
+    gpointer user_data)
+{
+  long nr;
+  int signum;
+  const struct sigaction * act;
+  struct sigaction * oldact;
+
+  (void) user_data;
+
+  nr = (long) (gssize) gum_invocation_context_get_nth_argument (context, 0);
+#ifdef SCL_RT_SIGACTION
+  if (nr != SCL_RT_SIGACTION)
+    return;
+#else
+  return;
+#endif
+
+  signum = (int) (gssize) gum_invocation_context_get_nth_argument (context, 1);
+  act = (const struct sigaction *)
+      gum_invocation_context_get_nth_argument (context, 2);
+  oldact = (struct sigaction *)
+      gum_invocation_context_get_nth_argument (context, 3);
+
+  if (act != NULL || oldact == NULL)
+    return;
+  if (!agent_signal_syscall_is_target (signum))
+    return;
+
+  memset (oldact, 0, sizeof (*oldact));
+  oldact->sa_handler = SIG_DFL;
+  oldact->sa_flags = 0;
+  gum_invocation_context_set_return_value (context, 0);
+}
+
+void
+agent_signal_syscall_install (void)
+{
+#ifdef __linux__
+  static const char * names[] = { "syscall", "__syscall" };
+  guint i;
+
+  if (agent_signal_syscall_installed)
+    return;
+
+  agent_signal_syscall_interceptor = gum_interceptor_obtain ();
+  agent_signal_syscall_listener = gum_make_call_listener (
+      agent_signal_syscall_on_enter, agent_signal_syscall_on_leave, NULL, NULL);
+
+  for (i = 0; i < G_N_ELEMENTS (names); i++)
+  {
+    gpointer target = gum_module_find_export_by_name (NULL, names[i]);
+    if (target != NULL)
+      gum_interceptor_attach (agent_signal_syscall_interceptor, target,
+          agent_signal_syscall_listener, NULL);
+  }
+  gum_interceptor_flush (agent_signal_syscall_interceptor);
+  agent_signal_syscall_installed = TRUE;
+#endif
+}
+
+void
+agent_signal_syscall_remove (void)
+{
+#ifdef __linux__
+  if (!agent_signal_syscall_installed)
+    return;
+
+  if (agent_signal_syscall_interceptor != NULL &&
+      agent_signal_syscall_listener != NULL)
+    gum_interceptor_detach (agent_signal_syscall_interceptor,
+        agent_signal_syscall_listener);
+  if (agent_signal_syscall_listener != NULL)
+  {
+    g_object_unref (agent_signal_syscall_listener);
+    agent_signal_syscall_listener = NULL;
+  }
+  agent_signal_syscall_interceptor = NULL;
+  agent_signal_syscall_installed = FALSE;
+#endif
+}
+#endif
+'''
+
+VALA_BLOCK = r'''
+	[CCode (cname = "agent_signal_syscall_install")]
+	private extern static void install_signal_syscall_filter ();
+
+	[CCode (cname = "agent_signal_syscall_remove")]
+	private extern static void remove_signal_syscall_filter ();
+
+	/* scllqk-signal-syscall-filter */
+'''
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("root", type=Path)
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+
+    root = args.root.resolve()
+    glue = root / GLUE
+    vala = root / VALA
+    for path in (glue, vala):
+        if not path.is_file():
+            sys.exit(f"missing {path}")
+
+    c = glue.read_text(encoding="utf-8")
+    v = vala.read_text(encoding="utf-8")
+
+    if args.check:
+        ok_c = MARK in c and INSTALL in c and REMOVE in c
+        ok_v = MARK in v and "install_signal_syscall_filter ();" in v
+        print(f"  [{'applied' if ok_c else 'missing'}] signal syscall filter C")
+        print(f"  [{'applied' if ok_v else 'missing'}] signal syscall filter Vala")
+        return 0 if ok_c and ok_v else 1
+
+    if MARK not in c:
+        anchor = '#include "frida-payload.h"'
+        if anchor not in c:
+            sys.exit("agent-glue.c include anchor missing")
+        c = c.replace(anchor, anchor + "\n" + C_BLOCK, 1)
+        glue.write_text(c, encoding="utf-8")
+        print("[ok] signal syscall filter C")
+
+    if MARK not in v:
+        m = re.search(r"namespace Frida\.[A-Za-z0-9_]+ \{", v)
+        if m is None:
+            sys.exit("agent.vala namespace anchor missing")
+        v = v[:m.end()] + "\n" + VALA_BLOCK + v[m.end():]
+
+        call_anchor = "this.agent_range = agent_range;"
+        if call_anchor not in v:
+            sys.exit("agent.vala agent_range anchor missing")
+        v = v.replace(call_anchor,
+            call_anchor + "\n\t\t\tinstall_signal_syscall_filter ();", 1)
+
+        unload_anchor = "private async void perform_unload () {"
+        if unload_anchor not in v:
+            sys.exit("agent.vala perform_unload anchor missing")
+        v = v.replace(unload_anchor,
+            unload_anchor + "\n\t\t\tremove_signal_syscall_filter ();", 1)
+        vala.write_text(v, encoding="utf-8")
+        print("[ok] signal syscall filter Vala")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

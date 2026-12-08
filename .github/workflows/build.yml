@@ -80,6 +80,12 @@ jobs:
           python3 scripts/59-linker-unlink.py src/frida-mod
           python3 scripts/59-linker-unlink.py src/frida-mod --check
 
+      - name: Cover raw rt_sigaction syscall queries
+        # 03: syscall(SYS_rt_sigaction, sig, NULL, &old, 8) bypasses 55.
+        run: |
+          python3 scripts/60-signal-syscall-filter.py src/frida-mod
+          python3 scripts/60-signal-syscall-filter.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
