@@ -20,6 +20,7 @@ C_BLOCK = r'''
 # include <gum/guminterceptor.h>
 
 static GumInterceptor *agent_signal_interceptor = NULL;
+static gboolean agent_signal_unsafe_to_unload = FALSE;
 static gpointer agent_signal_sigaction = NULL;
 static gpointer agent_signal_original = NULL;
 static gboolean agent_signal_installed = FALSE;
@@ -72,6 +73,12 @@ agent_signal_filter_install (void)
 #endif
 }
 
+gboolean
+agent_signal_unload_is_safe (void)
+{
+  return !agent_signal_unsafe_to_unload;
+}
+
 void
 agent_signal_filter_remove (void)
 {
@@ -89,11 +96,17 @@ agent_signal_filter_remove (void)
      *     above zero until it leaves, so this removes precisely that window. */
     guint waited = 0;
     while (!gum_interceptor_is_quiescent (agent_signal_interceptor,
-        agent_signal_sigaction) && waited < 2000)
+        agent_signal_sigaction) && waited < 5000)
     {
       g_usleep (1000);
       waited++;
     }
+    /* Timed out: a thread is still inside the trampoline (e.g. a GC thread
+     * parked in the hook). Unmapping the agent now would crash it, so record
+     * that unloading is unsafe; perform_unload() then keeps the agent resident
+     * instead of dlclose()ing it. Rare, but never a crash. */
+    if (waited >= 5000)
+      agent_signal_unsafe_to_unload = TRUE;
     /* (3) Revert: arrivals after this read replacement_function == NULL and
      *     fall back to on_invoke_trampoline instead of agent code. */
     gum_interceptor_revert (agent_signal_interceptor, agent_signal_sigaction);
@@ -114,6 +127,9 @@ VALA_EXTERN = r'''
 
 	[CCode (cname = "agent_signal_filter_remove")]
 	private extern static void remove_signal_filter ();
+
+	[CCode (cname = "agent_signal_unload_is_safe")]
+	private extern static bool signal_unload_is_safe ();
 
 	/* scllqk-signal-filter */
 '''
@@ -150,7 +166,9 @@ def main():
         unload = "private async void perform_unload () {"
         if unload not in v:
             sys.exit("agent.vala perform_unload anchor missing")
-        v = v.replace(unload, unload + "\n\t\t\tremove_signal_filter ();", 1)
+        v = v.replace(unload, unload + "\n\t\t\tremove_signal_filter ();"
+            + "\n\t\t\tif (!signal_unload_is_safe ())"
+            + "\n\t\t\t\tensure_eternalized ();", 1)
         vala.write_text(v, encoding="utf-8")
         print("[ok] signal filter Vala")
 

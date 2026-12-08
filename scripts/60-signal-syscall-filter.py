@@ -39,6 +39,7 @@ static GumInterceptor *agent_signal_syscall_interceptor = NULL;
 static GumInvocationListener *agent_signal_syscall_listener = NULL;
 static gboolean agent_signal_syscall_installed = FALSE;
 static gpointer agent_signal_syscall_target = NULL;
+static gboolean agent_signal_syscall_unsafe_to_unload = FALSE;
 static struct sigaction agent_signal_syscall_scratch;
 
 static gboolean agent_signal_syscall_is_target (int signum);
@@ -140,6 +141,12 @@ agent_signal_syscall_install (void)
 #endif
 }
 
+gboolean
+agent_signal_syscall_unload_is_safe (void)
+{
+  return !agent_signal_syscall_unsafe_to_unload;
+}
+
 void
 agent_signal_syscall_remove (void)
 {
@@ -159,11 +166,13 @@ agent_signal_syscall_remove (void)
     {
       guint waited = 0;
       while (!gum_interceptor_is_quiescent (agent_signal_syscall_interceptor,
-          agent_signal_syscall_target) && waited < 2000)
+          agent_signal_syscall_target) && waited < 5000)
       {
         g_usleep (1000);
         waited++;
       }
+      if (waited >= 5000)
+        agent_signal_syscall_unsafe_to_unload = TRUE;
     }
     /* (3) Detach: arrivals after this see no listener. */
     gum_interceptor_detach (agent_signal_syscall_interceptor,
@@ -189,6 +198,9 @@ VALA_BLOCK = r'''
 
 	[CCode (cname = "agent_signal_syscall_remove")]
 	private extern static void remove_signal_syscall_filter ();
+
+	[CCode (cname = "agent_signal_syscall_unload_is_safe")]
+	private extern static bool signal_syscall_unload_is_safe ();
 
 	/* scllqk-signal-syscall-filter */
 '''
@@ -241,7 +253,9 @@ def main() -> int:
         if unload_anchor not in v:
             sys.exit("agent.vala perform_unload anchor missing")
         v = v.replace(unload_anchor,
-            unload_anchor + "\n\t\t\tremove_signal_syscall_filter ();", 1)
+            unload_anchor + "\n\t\t\tremove_signal_syscall_filter ();"
+            + "\n\t\t\tif (!signal_syscall_unload_is_safe ())"
+            + "\n\t\t\t\tensure_eternalized ();", 1)
         vala.write_text(v, encoding="utf-8")
         print("[ok] signal syscall filter Vala")
 
