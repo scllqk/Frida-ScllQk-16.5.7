@@ -144,10 +144,23 @@ jobs:
                   hits.append(str(p.relative_to(root)))
           for h in sorted(set(hits)): print(h)
           PYEOF
-          echo "===== bootstrapper.c: lines with detach/unmap/munmap/release/free/gum_deinit/dlclose ====="
-          grep -n "detach\|munmap\|memory_release\|memory_free\|gum_deinit\|dlclose\|unmap" subprojects/frida-core/src/linux/helpers/bootstrapper.c || echo "NONE-bs"
-          echo "===== scllqk-helper-backend.vala: same ====="
-          grep -n "detach\|munmap\|memory_release\|memory_free\|gum_deinit\|dlclose\|unmap" subprojects/frida-core/src/linux/scllqk-helper-backend.vala || echo "NONE-shb"
+          echo "===== find bootstrapper and scllqk-helper-backend ====="
+          find subprojects/frida-core -iname '*bootstrapper*' 2>/dev/null || true
+          find subprojects/frida-core -iname '*scllqk-helper-backend*' 2>/dev/null || true
+          echo "===== files in frida-core mentioning detach AND (munmap|memory_release|memory_free) ====="
+          python3 - << 'PYEOF'
+          from pathlib import Path
+          root = Path("subprojects/frida-core/src")
+          for p in root.rglob("*"):
+              if not p.is_file(): continue
+              if p.suffix not in (".c",".cc",".cpp",".vala",".h"): continue
+              try: txt = p.read_text(errors="ignore")
+              except: continue
+              low = txt.lower()
+              if "detach" in low and ("munmap" in low or "memory_release" in low or "memory_free" in low):
+                  print(p)
+          PYEOF
+          echo "===== DONE ====="
 
       - name: Let the target app handle SIGTRAP
         run: |
