@@ -86,12 +86,6 @@ jobs:
           python3 scripts/60-signal-syscall-filter.py src/frida-mod
           python3 scripts/60-signal-syscall-filter.py src/frida-mod --check
 
-      - name: Eliminate anonymous RWX code pages
-        # 05: force Gum code allocator to RW-then-RX (W^X), no anon rwxp.
-        run: |
-          python3 scripts/61-anon-rwx-eliminate.py src/frida-mod
-          python3 scripts/61-anon-rwx-eliminate.py src/frida-mod --check
-
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
