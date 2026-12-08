@@ -122,6 +122,12 @@ jobs:
           python3 scripts/67-keep-code-pages-mapped.py src/frida-mod
           python3 scripts/67-keep-code-pages-mapped.py src/frida-mod --check
 
+      - name: Skip interceptor deinit on detach (diagnostic)
+        # 08: test whether detach unmaps via gum_deinit -> interceptor deinit.
+        run: |
+          python3 scripts/68-skip-interceptor-deinit.py src/frida-mod
+          python3 scripts/68-skip-interceptor-deinit.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
