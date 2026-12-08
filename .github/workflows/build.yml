@@ -141,6 +141,20 @@ jobs:
           python3 scripts/70-agent-no-dlclose.py src/frida-mod
           python3 scripts/70-agent-no-dlclose.py src/frida-mod --check
 
+      - name: Patch prebuilt loader-arm64.bin so it never dlclose()s the agent
+        # 71: CRITICAL. frida-core's meson does:
+        #   fs.copyfile('linux/helpers/loader-<abi>.bin', 'loader.bin')
+        # i.e. it ships a checked-in PREBUILT helper, never compiling loader.c.
+        # So 70 editing loader.c has zero effect on the produced server.
+        # The prebuilt arm64 helper calls libc->dlclose(agent_handle) at the
+        # detach path; we NOP that single `blr x8` (0x280) in the raw binary.
+        # Agent .so then stays mapped for the process lifetime, so threads
+        # still inside 55/60's sigaction/syscall hook trampolines cannot
+        # branch into unmapped code. No new mappings/threads/files.
+        run: |
+          python3 scripts/71-patch-loader-bin.py src/frida-mod
+          python3 scripts/71-patch-loader-bin.py src/frida-mod --check
+
       - name: Let the target app handle SIGTRAP
         run: |
           python3 scripts/56-sigtrap-passthrough.py src/frida-mod
