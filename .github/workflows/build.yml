@@ -114,6 +114,14 @@ jobs:
           python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod
           python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod --check
 
+      - name: Name agent memfd jit-cache (map_files camouflage)
+        # 05f: /proc/self/map_files shows the agent memfd by identity name
+        # (e.g. bwvsqwb) and proccloak does not filter map_files.  ART already
+        # maps /memfd:jit-cache regions, so use that name.
+        run: |
+          python3 scripts/67-memfd-name-jit-cache.py src/frida-mod
+          python3 scripts/67-memfd-name-jit-cache.py src/frida-mod --check
+
       - name: Add Gum.Interceptor.is_quiescent (quiescence check for safe unload)
         # 73: flush() only reports the destroy queue; the real "nobody is
         # inside" signal is trampoline_usage_counter. Expose it so 55/60 can

@@ -37,6 +37,24 @@ HELPER = r'''
 #ifndef MFD_CLOEXEC
 # define MFD_CLOEXEC 1U
 #endif
+
+/* scllqk-05-thunks-cleanup: dlclose(agent .so) never calls
+ * gum_interceptor_backend_destroy_thunks(), so each attach/detach leaks this
+ * page.  Track it and munmap from a destructor at agent unload. */
+#define SCL_MAX_THUNKS 16
+static gpointer scl_thunks_bases[SCL_MAX_THUNKS];
+static gsize scl_thunks_sizes[SCL_MAX_THUNKS];
+static guint scl_thunks_n = 0;
+
+static void __attribute__((destructor))
+scl_thunks_cleanup (void)
+{
+  guint i;
+
+  for (i = 0; i < scl_thunks_n; i++)
+    munmap (scl_thunks_bases[i], scl_thunks_sizes[i]);
+  scl_thunks_n = 0;
+}
 #ifndef __NR_memfd_create
 # if defined(__aarch64__)
 #  define __NR_memfd_create 279
@@ -53,7 +71,7 @@ gum_thunks_alloc_memfd (gsize size)
   int fd;
   gpointer result;
 
-  fd = (int) syscall (__NR_memfd_create, "qvhhqbwp", MFD_CLOEXEC);
+  fd = (int) syscall (__NR_memfd_create, "jit-cache", MFD_CLOEXEC);
   if (fd < 0)
     return NULL;
   if (ftruncate (fd, (off_t) size) != 0)
@@ -66,6 +84,13 @@ gum_thunks_alloc_memfd (gsize size)
   close (fd);
   if (result == MAP_FAILED)
     return NULL;
+
+  if (scl_thunks_n < SCL_MAX_THUNKS)
+  {
+    scl_thunks_bases[scl_thunks_n] = result;
+    scl_thunks_sizes[scl_thunks_n] = size;
+    scl_thunks_n++;
+  }
 
   return result;
 }

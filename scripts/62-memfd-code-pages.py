@@ -24,6 +24,37 @@ HELPER = r'''
 #ifndef MFD_CLOEXEC
 # define MFD_CLOEXEC 1U
 #endif
+
+/* scllqk-05-memfd-cleanup: dlclose(agent .so) never frees gum's code pages,
+ * so each attach/detach leaks one memfd batch per interceptor.  Track every
+ * memfd mapping and munmap them from a destructor, which runs when the agent
+ * .so is unloaded.  55 has already reverted its hooks by then. */
+#define SCL_MAX_MEMFD 128
+static gpointer scl_memfd_bases[SCL_MAX_MEMFD];
+static gsize scl_memfd_sizes[SCL_MAX_MEMFD];
+static guint scl_memfd_n = 0;
+
+static void __attribute__((destructor))
+scl_memfd_cleanup (void)
+{
+  guint i;
+
+  for (i = 0; i < scl_memfd_n; i++)
+    munmap (scl_memfd_bases[i], scl_memfd_sizes[i]);
+  scl_memfd_n = 0;
+}
+
+static void
+scl_memfd_track (gpointer base,
+                 gsize size)
+{
+  if (scl_memfd_n < SCL_MAX_MEMFD)
+  {
+    scl_memfd_bases[scl_memfd_n] = base;
+    scl_memfd_sizes[scl_memfd_n] = size;
+    scl_memfd_n++;
+  }
+}
 #ifndef __NR_memfd_create
 # if defined(__aarch64__)
 #  define __NR_memfd_create 279
@@ -51,7 +82,7 @@ gum_try_alloc_n_pages_memfd (guint n_pages,
   page_size = gum_query_page_size ();
   size = (1 + n_pages) * page_size;
 
-  fd = (int) syscall (__NR_memfd_create, "qvhhqbwp", MFD_CLOEXEC);
+  fd = (int) syscall (__NR_memfd_create, "jit-cache", MFD_CLOEXEC);
   if (fd < 0)
     return NULL;
   if (ftruncate (fd, (off_t) size) != 0)
@@ -80,6 +111,8 @@ gum_try_alloc_n_pages_memfd (guint n_pages,
   close (fd);
   if (base == MAP_FAILED)
     return NULL;
+
+  scl_memfd_track (base, size);
 
   if ((prot & GUM_PAGE_WRITE) == 0)
     gum_mprotect (base, page_size, GUM_PAGE_RW);
