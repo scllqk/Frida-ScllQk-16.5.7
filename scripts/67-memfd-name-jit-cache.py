@@ -24,7 +24,7 @@ NEW = 'return Linux.syscall (SysCall.memfd_create, "jit-cache", flags);'
 
 
 def find_sources(tree: Path):
-    return sorted(tree.rglob("*/src/linux/frida-helper-backend.vala"))
+    return sorted(tree.rglob("frida-helper-backend.vala"))
 
 
 def main() -> int:
