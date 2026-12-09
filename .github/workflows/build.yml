@@ -269,10 +269,9 @@ jobs:
           # 52 优先用页对齐 ADRP 跳板，避免 KPM shadow 页上的同页 literal livelock
           python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
           python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
-          # 55 DISABLED (route A test): gumexceptor already spoofs sigaction queries
-          #   (gumexceptor-posix.c:354-380 replacement_sigaction). 55 was a duplicate
-          #   agent-side inline hook with no lifecycle management -> detach race.
-          # python3 scripts/55-signal-filter.py src/frida-mod
+          # 55 ENABLED: only effective sigaction spoof (findExportByName(null)).
+          # 60 deleted (caused same-PID attach timeout); 58 disabled (bisect).
+          python3 scripts/55-signal-filter.py src/frida-mod
           # 57 隐藏控制 socket 的 SO_PEERCRED root 身份（一剑封喉 fd 检测）
           python3 scripts/57-fd-peercred.py src/frida-mod
           python3 scripts/57-fd-peercred.py src/frida-mod --check
