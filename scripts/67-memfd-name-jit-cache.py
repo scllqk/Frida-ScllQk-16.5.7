@@ -24,6 +24,8 @@ NEW = 'return Linux.syscall (SysCall.memfd_create, "jit-cache", flags);'
 
 
 def find_sources(tree: Path):
+    """Only the POSIX (linux) backend carries memfd_create; darwin has a
+    same-named file with a different body, so filter by content, not name."""
     return sorted(tree.rglob("frida-helper-backend.vala"))
 
 
@@ -38,8 +40,16 @@ def main() -> int:
     if not files:
         sys.exit("frida-helper-backend.vala not found")
 
-    ok = True
+    targets = []
     for path in files:
+        text = path.read_text(encoding="utf-8")
+        if OLD in text or (MARK in text and 'memfd_create, "jit-cache"' in text):
+            targets.append(path)
+    if not targets:
+        sys.exit("no frida-helper-backend.vala with memfd_create found")
+
+    ok = True
+    for path in targets:
         text = path.read_text(encoding="utf-8")
         applied = MARK in text and OLD not in text
         if args.check:
@@ -52,8 +62,7 @@ def main() -> int:
         if text.count(OLD) != 1:
             sys.exit(f"{path}: expected exactly one memfd_create syscall")
         text = text.replace(OLD, NEW, 1)
-        # Mark near the top so --check is cheap and idempotent.
-        text = "/* scllqk-05f-memfd-jit-name */\n" + text
+        text = MARK + "\n" + text
         path.write_text(text, encoding="utf-8")
         print(f"  [ok] {path.relative_to(root)}: agent memfd name -> jit-cache")
 
