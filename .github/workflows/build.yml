@@ -122,6 +122,15 @@ jobs:
           python3 scripts/67-memfd-name-jit-cache.py src/frida-mod
           python3 scripts/67-memfd-name-jit-cache.py src/frida-mod --check
 
+      - name: Memfd-back every executable gum page
+        # 05g: gum_allocate_page_aligned() is the single mmap funnel for all
+        # of Gum's memory, so 62/64/66 (three specific call sites) miss the
+        # 72KB (18-page) trampoline pool measured on the device.  Cover
+        # PROT_EXEC there, track the mappings and munmap from a destructor.
+        run: |
+          python3 scripts/68-memfd-page-aligned.py src/frida-mod
+          python3 scripts/68-memfd-page-aligned.py src/frida-mod --check
+
       - name: Add Gum.Interceptor.is_quiescent (quiescence check for safe unload)
         # 73: flush() only reports the destroy queue; the real "nobody is
         # inside" signal is trampoline_usage_counter. Expose it so 55/60 can
