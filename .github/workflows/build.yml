@@ -106,6 +106,14 @@ jobs:
           python3 scripts/64-memfd-deflector-thunk.py src/frida-mod
           python3 scripts/64-memfd-deflector-thunk.py src/frida-mod --check
 
+      - name: Make interceptor enter/leave thunks memfd-backed
+        # 05e: backend-arm64 create_thunks() allocates a 4KB anonymous RW page
+        # that 63/65 turn into anonymous r-xp — the last anonymous executable
+        # allocation after 62/64.  Switch it to memfd (fallback: anonymous).
+        run: |
+          python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod
+          python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod --check
+
       - name: Add Gum.Interceptor.is_quiescent (quiescence check for safe unload)
         # 73: flush() only reports the destroy queue; the real "nobody is
         # inside" signal is trampoline_usage_counter. Expose it so 55/60 can
