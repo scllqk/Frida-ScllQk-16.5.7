@@ -24,9 +24,14 @@ NEW = 'return Linux.syscall (SysCall.memfd_create, "jit-cache", flags);'
 
 
 def find_sources(tree: Path):
-    """Only the POSIX (linux) backend carries memfd_create; darwin has a
-    same-named file with a different body, so filter by content, not name."""
-    return sorted(tree.rglob("frida-helper-backend.vala"))
+    """10-source-mod renames src/linux/frida-helper-*.vala to
+    scllqk-helper-*.vala (and the MemoryFileDescriptor namespace), so look
+    for both names; darwin keeps the original name but has no memfd_create,
+    which the content filter below skips."""
+    out = []
+    for pattern in ("scllqk-helper-backend.vala", "frida-helper-backend.vala"):
+        out.extend(tree.rglob(pattern))
+    return sorted(set(out))
 
 
 def main() -> int:
