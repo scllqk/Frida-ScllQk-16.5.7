@@ -81,10 +81,12 @@ jobs:
           python3 scripts/59-linker-unlink.py src/frida-mod --check
 
       - name: Cover raw rt_sigaction syscall queries
-        # 03: syscall(SYS_rt_sigaction, sig, NULL, &old, 8) bypasses 55.
+        # BISECT: disable 60 to test if the same-PID attach timeout is caused
+        # by the per-attach syscall listener install. 55/58 already disabled.
         run: |
-          python3 scripts/60-signal-syscall-filter.py src/frida-mod
-          python3 scripts/60-signal-syscall-filter.py src/frida-mod --check
+          echo "skip 60 for attach-timeout bisect"
+          # python3 scripts/60-signal-syscall-filter.py src/frida-mod
+          # python3 scripts/60-signal-syscall-filter.py src/frida-mod --check
 
       - name: Make Gum code pages memfd-backed
         # 05: anonymous RWX code pages -> /memfd:qvhhqbwp, hidden by proccloak.
