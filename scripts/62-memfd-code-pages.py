@@ -25,6 +25,15 @@ HELPER = r'''
 # define MFD_CLOEXEC 1U
 #endif
 
+/* Implicit declarations are dangerous here: an undeclared munmap() takes
+ * 32-bit args, truncating the 64-bit base/size in the destructor below, and
+ * an undeclared _gum_page_protection_to_posix() loses its prototype. */
+#include "gummemory-priv.h"
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <fcntl.h>
+
 /* scllqk-05-memfd-cleanup: dlclose(agent .so) never frees gum's code pages,
  * so each attach/detach leaks one memfd batch per interceptor.  Track every
  * memfd mapping and munmap them from a destructor, which runs when the agent
@@ -64,11 +73,6 @@ scl_memfd_track (gpointer base,
 #  define __NR_memfd_create 319
 # endif
 #endif
-
-#include <sys/mman.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#include <fcntl.h>
 
 static gpointer
 gum_try_alloc_n_pages_memfd (guint n_pages,
