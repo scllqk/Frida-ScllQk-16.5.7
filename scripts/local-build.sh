@@ -24,8 +24,6 @@ python3 scripts/63-patch-code-restore-rx.py src/frida-mod
 python3 scripts/64-memfd-deflector-thunk.py src/frida-mod
 python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod
 python3 scripts/67-memfd-name-jit-cache.py src/frida-mod
-python3 scripts/68-memfd-page-aligned.py src/frida-mod
-python3 scripts/70-bootstrap-wx-split.py src/frida-mod
 python3 scripts/73-quiescent-api.py src/frida-mod
 python3 scripts/65-interceptor-restore-rx.py src/frida-mod
 python3 scripts/56-sigtrap-passthrough.py src/frida-mod
