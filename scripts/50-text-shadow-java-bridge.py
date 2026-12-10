@@ -172,6 +172,7 @@ PRELUDE = r"""
   var dirty = new Set();
   var originals = new Map();
   var trampPages = [];
+  var trampArenas = [];
   var disabled = false;
   var detaching = false;
   var warned = false;
@@ -278,13 +279,129 @@ PRELUDE = r"""
     }
   }
 
-  function placeTrampoline(pc, bytesFn) {
-    if (mmapFn === null || memfdFn === null || ftruncateFn === null ||
-        closeFn === null || writeFn === null) {
-      debugNote('[ts] place deps mmap=' + (mmapFn !== null) + ' memfd=' + (memfdFn !== null) +
-        ' ftrunc=' + (ftruncateFn !== null) + ' close=' + (closeFn !== null) + ' write=' + (writeFn !== null));
+  var TRAMP_SLOT = 32;
+  var TRAMP_LIMIT = PAGE - TRAMP_SLOT;
+  var TRAMP_MAGIC = 'SCLKTS01';
+
+  function arenaDistance(arena, pc) {
+    var d = ptrNumber(arena.base) - pc;
+    return d < 0 ? -d : d;
+  }
+
+  function writeArenaMagic(arena) {
+    var t = new Uint8Array(TRAMP_SLOT);
+    for (var i = 0; i < 8; i++) {
+      t[i] = TRAMP_MAGIC.charCodeAt(i);
+    }
+    writeU32(t, 8, arena.used);
+    try {
+      Memory.writeByteArray(arena.base.add(PAGE - TRAMP_SLOT), t.buffer);
+    } catch (e) {
+    }
+  }
+
+  function readProcMapsText() {
+    var f = new File('/proc/self/maps', 'r');
+    var out = '';
+    try {
+      while (true) {
+        var chunk = f.readBytes(65536);
+        var u = new Uint8Array(chunk);
+        if (u.length === 0) {
+          break;
+        }
+        var s = '';
+        for (var i = 0; i < u.length; i += 4096) {
+          s += String.fromCharCode.apply(null, u.subarray(i, Math.min(i + 4096, u.length)));
+        }
+        out += s;
+      }
+    } finally {
+      f.close();
+    }
+    return out;
+  }
+
+  // Adopt trampoline arenas left by an earlier agent session in this process.
+  // Frida 16 exposes no unload hook, so pages cannot be freed on detach; instead
+  // a small magic header in the last slot records the high-water mark and the
+  // next session appends after it.  Old trampolines may still be reached by
+  // live shadow pages, so slots are never reused, only appended to.
+  function adoptArenas() {
+    if (trampArenas.length !== 0) {
+      return;
+    }
+    var text = null;
+    try {
+      text = readProcMapsText();
+    } catch (e) {
+      return;
+    }
+    var lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      if (l.indexOf('/memfd:jit-cache') < 0) {
+        continue;
+      }
+      var parts = l.split(/\s+/);
+      if (parts.length < 2 || parts[1].indexOf('xs') < 0) {
+        continue;
+      }
+      var span = parts[0].split('-');
+      var start = parseInt(span[0], 16);
+      var end = parseInt(span[1], 16);
+      if (end - start !== PAGE) {
+        continue;
+      }
+      var base = ptr(start);
+      var magic;
+      try {
+        magic = new Uint8Array(Memory.readByteArray(base.add(PAGE - TRAMP_SLOT), 12));
+      } catch (e) {
+        continue;
+      }
+      var tag = '';
+      for (var k = 0; k < 8; k++) {
+        tag += String.fromCharCode(magic[k]);
+      }
+      if (tag !== TRAMP_MAGIC) {
+        continue;
+      }
+      var used = magic[8] | (magic[9] << 8) | (magic[10] << 16) | (magic[11] << 24);
+      if (used <= 0 || used > TRAMP_LIMIT) {
+        continue;
+      }
+      trampArenas.push({ base: base, used: used });
+      debugNote('[ts] adopted trampoline arena ' + base + ' used=' + used);
+    }
+  }
+
+  function appendArena(arena, bytesFn) {
+    var off = arena.used;
+    if (off + TRAMP_SLOT > TRAMP_LIMIT) {
       return null;
     }
+    var t = bytesFn(ptrNumber(arena.base) + off);
+    if (t === null) {
+      return null;
+    }
+    if (mprotectFn(arena.base, PAGE, PROT_RW) !== 0) {
+      debugNote('[ts] arena mprotect RW failed ' + arena.base);
+      return null;
+    }
+    var ok = true;
+    try {
+      Memory.writeByteArray(arena.base.add(off), t.buffer);
+      arena.used = off + TRAMP_SLOT;
+      writeArenaMagic(arena);
+    } catch (e) {
+      ok = false;
+    }
+    mprotectFn(arena.base, PAGE, PROT_RX);
+    return ok ? arena.base.add(off) : null;
+  }
+
+  function createArena(pc, bytesFn) {
     var pageBase = Math.floor(pc / PAGE) * PAGE;
     var limit = 0x7f00000;
     var dbgMmapFail = 0, dbgOther = 0;
@@ -302,8 +419,8 @@ PRELUDE = r"""
         }
         // Anonymous RWX is denied by SELinux (execmem) in app contexts and a
         // private memfd mapping cannot gain PROT_EXEC after being written
-        // (execmod), but a MAP_SHARED memfd written through the fd and then
-        // mapped PROT_READ|PROT_EXEC is allowed (same pattern as ART JIT).
+        // (execmod), but a MAP_SHARED memfd mapped RW, written, then flipped
+        // to PROT_READ|PROT_EXEC is allowed (the ART JIT pattern).
         var fd = memfdFn(memfdName, 0);
         if (fd < 0) {
           debugNote('[ts] memfd failed');
@@ -314,14 +431,7 @@ PRELUDE = r"""
           dbgOther++;
           continue;
         }
-        var wbuf = Memory.alloc(t.length);
-        Memory.writeByteArray(wbuf, t.buffer);
-        if (writeFn(fd, wbuf, t.length) !== t.length) {
-          closeFn(fd);
-          dbgOther++;
-          continue;
-        }
-        var p = mmapFn(ptr(want), PAGE, PROT_RX,
+        var p = mmapFn(ptr(want), PAGE, PROT_RW,
           MAP_SHARED | MAP_FIXED_NOREPLACE, fd, 0);
         closeFn(fd);
         if (p.isNull() || p.equals(ptr('-1'))) {
@@ -337,12 +447,54 @@ PRELUDE = r"""
           dbgOther++;
           continue;
         }
+        var arena = { base: p, used: TRAMP_SLOT };
+        try {
+          Memory.writeByteArray(p, t.buffer);
+          writeArenaMagic(arena);
+        } catch (e) {
+          if (munmapFn !== null) {
+            munmapFn(p, PAGE);
+          }
+          dbgOther++;
+          continue;
+        }
+        if (mprotectFn(p, PAGE, PROT_RX) !== 0) {
+          debugNote('[ts] mprotect RX failed');
+          if (munmapFn !== null) {
+            munmapFn(p, PAGE);
+          }
+          dbgOther++;
+          continue;
+        }
+        trampArenas.push(arena);
         trampPages.push(p);
         return p;
       }
     }
     debugNote('[ts] place exhausted mmapFail=' + dbgMmapFail + ' other=' + dbgOther);
     return null;
+  }
+
+  function placeTrampoline(pc, bytesFn) {
+    if (mmapFn === null || memfdFn === null || ftruncateFn === null ||
+        closeFn === null || writeFn === null || mprotectFn === null) {
+      debugNote('[ts] place deps mmap=' + (mmapFn !== null) + ' memfd=' + (memfdFn !== null) +
+        ' ftrunc=' + (ftruncateFn !== null) + ' close=' + (closeFn !== null) +
+        ' write=' + (writeFn !== null) + ' mprotect=' + (mprotectFn !== null));
+      return null;
+    }
+    adoptArenas();
+    for (var i = 0; i < trampArenas.length; i++) {
+      var a = trampArenas[i];
+      if (arenaDistance(a, pc) > 0x7f00000 - PAGE) {
+        continue;
+      }
+      var slot = appendArena(a, bytesFn);
+      if (slot !== null) {
+        return slot;
+      }
+    }
+    return createArena(pc, bytesFn);
   }
 
   function branchTo(pc, target) {
