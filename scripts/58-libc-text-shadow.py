@@ -51,6 +51,14 @@ C_BLOCK = r'''
 static unsigned long scl_shadow_pages[SCL_MAX_PAGES];
 static unsigned int scl_shadow_page_count = 0;
 static gboolean scl_shadow_installed = FALSE;
+static guint scl_refresh_source = 0;
+static unsigned int scl_refresh_ticks = 0;
+
+/* Refresh window: Java bridge rewrites libdl/libart text pages shortly
+ * after Runner.start().  Re-scan until a new shadow is actually created
+ * (count grows) or the window expires, then stop the timer entirely. */
+#define SCL_REFRESH_INTERVAL_MS 200U
+#define SCL_REFRESH_MAX_TICKS   25U
 
 static gboolean
 scl_text_shadow_target (const char * name)
@@ -142,16 +150,12 @@ beach:
   close (fd);
 }
 
-void
-agent_libc_text_shadow_install (void)
+static void
+agent_libc_text_shadow_scan (void)
 {
   FILE * f;
   char line[512];
   long mode;
-
-  if (scl_shadow_installed)
-    return;
-  scl_shadow_installed = TRUE;
 
   if (getpagesize () != (int) SCL_PAGE)
     return;
@@ -199,10 +203,57 @@ agent_libc_text_shadow_install (void)
   fclose (f);
 }
 
+static gboolean
+scl_refresh_timeout_cb (gpointer data)
+{
+  unsigned int before = scl_shadow_page_count;
+
+  (void) data;
+  agent_libc_text_shadow_scan ();
+  scl_refresh_ticks++;
+
+  /* Stop once a new shadow page appeared (Java bridge wrote it and we
+   * caught it), or when the bounded window expires. */
+  if (scl_shadow_page_count > before || scl_refresh_ticks >= SCL_REFRESH_MAX_TICKS)
+    {
+      scl_refresh_source = 0;
+      return FALSE;
+    }
+  return TRUE;
+}
+
+void
+agent_libc_text_shadow_install (void)
+{
+  if (scl_shadow_installed)
+    return;
+  scl_shadow_installed = TRUE;
+  scl_refresh_ticks = 0;
+  agent_libc_text_shadow_scan ();
+  scl_refresh_source = g_timeout_add (SCL_REFRESH_INTERVAL_MS,
+      scl_refresh_timeout_cb, NULL);
+}
+
+/* Manual refresh hook (kept for callers that know exactly when the Java
+ * bridge has rewritten a page). */
+void
+agent_libc_text_shadow_refresh (void)
+{
+  if (!scl_shadow_installed)
+    return;
+  agent_libc_text_shadow_scan ();
+}
+
 void
 agent_libc_text_shadow_remove (void)
 {
   unsigned int i;
+
+  if (scl_refresh_source != 0)
+    {
+      g_source_remove (scl_refresh_source);
+      scl_refresh_source = 0;
+    }
 
   for (i = 0; i < scl_shadow_page_count; i++)
     (void) syscall (SYS_prctl, SCL_WX_RELEASE, 0UL,
@@ -217,6 +268,9 @@ agent_libc_text_shadow_remove (void)
 VALA_EXTERN = r'''
 	[CCode (cname = "agent_libc_text_shadow_install")]
 	private extern static void install_libc_text_shadow ();
+
+	[CCode (cname = "agent_libc_text_shadow_refresh")]
+	private extern static void refresh_libc_text_shadow ();
 
 	[CCode (cname = "agent_libc_text_shadow_remove")]
 	private extern static void remove_libc_text_shadow ();
