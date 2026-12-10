@@ -46,11 +46,28 @@ bash scripts/20-build-native.sh android-arm64
 # 50 patches the Java bridge inside build/, so it must run after the first
 # build and be followed by an incremental make (node_modules is not a ninja
 # dependency; the script deletes the runtime intermediates to force a rebuild).
+# 顺序与 CI 的 "Java/ObjC layer feature cleanup + incremental rebuild" 一致：
+# 34 (identity) → 34b (删 libart hook 安装器) → 50 (text-shadow) →
+# 54 (access_flags) → 51 (system_server launch-timeout) → 52 (ADRP 跳板) → make。
 # 90-build-make.sh pins the toolchain ninja and tees to a log so the rebuild
 # does not look hung while make buffers its output.
+python3 scripts/34-patch-java-bridge.py src/frida-mod --identity build-identity.json
+ITEMS="${DROP_HOOKS:-jdwp,interp,oat,pretty,gc,jdwpsym}"
+if [ "$ITEMS" != "none" ]; then
+  python3 scripts/34b-drop-libart-hooks.py src/frida-mod --items "$ITEMS"
+else
+  echo "drop_hooks=none —— 跳过 34b"
+fi
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
+python3 scripts/54-restore-art-flags.py src/frida-mod
+python3 scripts/54-restore-art-flags.py src/frida-mod --check
+python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
+python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod --check
+python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
+python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
 bash scripts/90-build-make.sh
+bash scripts/91-postbuild-full.sh build-identity.json
 
 echo "==> 产物"
 ls -la build/subprojects/frida-core/server/scllqk-server \
