@@ -6,6 +6,11 @@ cd "$(dirname "$0")/.."
 
 SEED="${1:-2456574419}"
 export PATH="/home/qk/.local/bin:$PATH"
+# deps/toolchain 自带的 ninja 1.11.x 必须优先于 PATH 里的 1.12.x：后者会把
+# 1.11.x 写的 .ninja_log(v5) 判成 too old 并清掉，导致下一次全量重编。
+if [ -x "$PWD/src/frida-mod/deps/toolchain-linux-x86_64/bin/ninja" ]; then
+  export PATH="$PWD/src/frida-mod/deps/toolchain-linux-x86_64/bin:$PATH"
+fi
 : "${ANDROID_NDK_ROOT:=/home/qk/frida-build/android-ndk-r25c}"
 export ANDROID_NDK_ROOT
 
@@ -41,9 +46,11 @@ bash scripts/20-build-native.sh android-arm64
 # 50 patches the Java bridge inside build/, so it must run after the first
 # build and be followed by an incremental make (node_modules is not a ninja
 # dependency; the script deletes the runtime intermediates to force a rebuild).
+# 90-build-make.sh pins the toolchain ninja and tees to a log so the rebuild
+# does not look hung while make buffers its output.
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
-cd src/frida-mod/build && make -j"$(nproc)" && cd ../..
+bash scripts/90-build-make.sh
 
 echo "==> 产物"
 ls -la build/subprojects/frida-core/server/scllqk-server \
