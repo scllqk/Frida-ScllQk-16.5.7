@@ -171,6 +171,7 @@ PRELUDE = r"""
   var active = new Set();
   var dirty = new Set();
   var originals = new Map();
+  var trampPages = [];
   var disabled = false;
   var detaching = false;
   var warned = false;
@@ -336,6 +337,7 @@ PRELUDE = r"""
           dbgOther++;
           continue;
         }
+        trampPages.push(p);
         return p;
       }
     }
@@ -733,6 +735,18 @@ PRELUDE = r"""
         }
         active.clear();
         dirty.clear();
+        // Free the memfd trampoline pages too: they are executable mappings
+        // named /memfd:jit-cache and would otherwise survive detach, both
+        // leaking address space and showing up as residual exec mappings.
+        try {
+          for (var i = 0; i < trampPages.length; i++) {
+            if (munmapFn !== null) {
+              munmapFn(trampPages[i], PAGE);
+            }
+          }
+        } catch (e) {
+        }
+        trampPages = [];
       }
       // Frida's detachAll can trigger a late flush after restoring the live
       // page; release once now and once after it settles so the shadow page
