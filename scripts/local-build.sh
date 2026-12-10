@@ -38,6 +38,13 @@ bash scripts/53-build-zymbiote.sh
 echo "==> [4/4] build (android-arm64)"
 bash scripts/20-build-native.sh android-arm64
 
+# 50 patches the Java bridge inside build/, so it must run after the first
+# build and be followed by an incremental make (node_modules is not a ninja
+# dependency; the script deletes the runtime intermediates to force a rebuild).
+python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
+python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
+cd src/frida-mod/build && make -j"$(nproc)" && cd ../..
+
 echo "==> 产物"
 ls -la build/subprojects/frida-core/server/scllqk-server \
        build/subprojects/frida-core/lib/agent/scllqk-agent.so 2>/dev/null || true

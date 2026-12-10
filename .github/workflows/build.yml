@@ -212,10 +212,11 @@ jobs:
 
       - name: Auto-shadow Frida's libc text hooks (wxshadow)
         run: |
-          # ROUTE D A/B: disable text-shadow to test whether wxshadow's move-hook-
-          # to-shadow-page mechanism is why sigaction/syscall queries leak the
-          # real handler. No 58 => hooks stay on the live page.
-          echo "skip 58 for shadow A/B"
+          # 58 停用：C 层 g_timeout 复扫在 agent 里从不触发（GLib 主循环不在
+          # agent 线程），单次 bootstrap 扫描又拖慢 attach；复扫已由 50 的 JS
+          # setInterval 接管（含 memfd RX trampoline），实测 libc/libdl/libart
+          # 全部 r-x 页 ndiff=0。
+          echo "skip 58 (superseded by 50 JS re-scan)"
           # python3 scripts/58-libc-text-shadow.py src/frida-mod
           # python3 scripts/58-libc-text-shadow.py src/frida-mod --check
 

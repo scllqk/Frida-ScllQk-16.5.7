@@ -70,7 +70,8 @@ _frida_agent_environment_deinit (void)
 
 
 def find_sources(tree: Path):
-    return sorted(tree.rglob("*/lib/agent/agent-glue.c"))
+    return sorted(p for p in tree.rglob("agent-glue.c")
+                  if p.parent.name == "agent" and p.parent.parent.name == "lib")
 
 
 def main() -> int:

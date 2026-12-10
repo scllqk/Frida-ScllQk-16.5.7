@@ -108,14 +108,23 @@ PRELUDE = r"""
   var PAGE_MASK = ptr('0xfffffffffffff000');
   var PR_WXSHADOW_PATCH = 0x57580006;
   var PR_WXSHADOW_RELEASE = 0x57580008;
+  var MAP_SHARED = 1;
   var MAP_PRIVATE = 2;
   var MAP_ANON = 0x20;
   var MAP_FIXED_NOREPLACE = 0x100000;
   var PROT_RWX = 7;
+  var PROT_RW = 3;
+  var PROT_RX = 5;
 
   var prctl;
   var mmapFn = null;
   var munmapFn = null;
+  var mprotectFn = null;
+  var memfdFn = null;
+  var ftruncateFn = null;
+  var closeFn = null;
+  var writeFn = null;
+  var memfdName = null;
   try {
     prctl = new NativeFunction(
       Module.getExportByName(null, 'prctl'),
@@ -131,6 +140,30 @@ PRELUDE = r"""
     if (munmapPtr !== null) {
       munmapFn = new NativeFunction(munmapPtr, 'int', ['pointer', 'ulong']);
     }
+    var mprotectPtr = Module.findExportByName(null, 'mprotect');
+    if (mprotectPtr !== null) {
+      mprotectFn = new NativeFunction(mprotectPtr, 'int',
+        ['pointer', 'ulong', 'int']);
+    }
+    var memfdPtr = Module.findExportByName(null, 'memfd_create');
+    if (memfdPtr !== null) {
+      memfdFn = new NativeFunction(memfdPtr, 'int', ['pointer', 'int']);
+    }
+    var ftruncatePtr = Module.findExportByName(null, 'ftruncate');
+    if (ftruncatePtr !== null) {
+      ftruncateFn = new NativeFunction(ftruncatePtr, 'int', ['int', 'int64']);
+    }
+    var closePtr = Module.findExportByName(null, 'close');
+    if (closePtr !== null) {
+      closeFn = new NativeFunction(closePtr, 'int', ['int']);
+    }
+    var writePtr = Module.findExportByName(null, 'write');
+    if (writePtr !== null) {
+      // 'int' return: an 'int64' return is an Int64 object, not a Number,
+      // so comparing it against t.length would always fail.
+      writeFn = new NativeFunction(writePtr, 'int', ['int', 'pointer', 'ulong']);
+    }
+    memfdName = Memory.allocUtf8String('jit-cache');
   } catch (e) {
     return;
   }
@@ -244,12 +277,16 @@ PRELUDE = r"""
     }
   }
 
-  function mmapNear(pc, size) {
-    if (mmapFn === null) {
+  function placeTrampoline(pc, bytesFn) {
+    if (mmapFn === null || memfdFn === null || ftruncateFn === null ||
+        closeFn === null || writeFn === null) {
+      debugNote('[ts] place deps mmap=' + (mmapFn !== null) + ' memfd=' + (memfdFn !== null) +
+        ' ftrunc=' + (ftruncateFn !== null) + ' close=' + (closeFn !== null) + ' write=' + (writeFn !== null));
       return null;
     }
     var pageBase = Math.floor(pc / PAGE) * PAGE;
-    var limit = 0x8000000;
+    var limit = 0x7f00000;
+    var dbgMmapFail = 0, dbgOther = 0;
     for (var d = 0; d <= limit; d += 0x10000) {
       var candidates = [pageBase + d, pageBase - d];
       for (var i = 0; i < candidates.length; i++) {
@@ -257,40 +294,52 @@ PRELUDE = r"""
         if (want < 0x10000) {
           continue;
         }
-        var p = mmapFn(ptr(want), size, PROT_RWX,
-          MAP_PRIVATE | MAP_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+        var t = bytesFn(want);
+        if (t === null) {
+          debugNote('[ts] bytesFn null at ' + ptr(want));
+          return null;
+        }
+        // Anonymous RWX is denied by SELinux (execmem) in app contexts and a
+        // private memfd mapping cannot gain PROT_EXEC after being written
+        // (execmod), but a MAP_SHARED memfd written through the fd and then
+        // mapped PROT_READ|PROT_EXEC is allowed (same pattern as ART JIT).
+        var fd = memfdFn(memfdName, 0);
+        if (fd < 0) {
+          debugNote('[ts] memfd failed');
+          return null;
+        }
+        if (ftruncateFn(fd, PAGE) !== 0) {
+          closeFn(fd);
+          dbgOther++;
+          continue;
+        }
+        var wbuf = Memory.alloc(t.length);
+        Memory.writeByteArray(wbuf, t.buffer);
+        if (writeFn(fd, wbuf, t.length) !== t.length) {
+          closeFn(fd);
+          dbgOther++;
+          continue;
+        }
+        var p = mmapFn(ptr(want), PAGE, PROT_RX,
+          MAP_SHARED | MAP_FIXED_NOREPLACE, fd, 0);
+        closeFn(fd);
         if (p.isNull() || p.equals(ptr('-1'))) {
+          dbgMmapFail++;
           continue;
         }
         var got = ptrNumber(p);
         if (got !== want) {
           // Kernel ignored MAP_FIXED_NOREPLACE; this address is not safe.
           if (munmapFn !== null) {
-            munmapFn(p, size);
+            munmapFn(p, PAGE);
           }
+          dbgOther++;
           continue;
         }
         return p;
       }
     }
-    return null;
-  }
-
-  function allocNear(pc) {
-    var p = mmapNear(pc, PAGE);
-    if (p !== null) {
-      return p;
-    }
-    // Last resort: Frida's allocator.  It is only usable when it happens to
-    // be within the B range; the caller validates that.
-    try {
-      var raw = Memory.alloc(64);
-      var d = ptrNumber(raw) - pc;
-      if (d >= -0x8000000 && d <= 0x7fffffc) {
-        return raw;
-      }
-    } catch (e) {
-    }
+    debugNote('[ts] place exhausted mmapFail=' + dbgMmapFail + ' other=' + dbgOther);
     return null;
   }
 
@@ -329,12 +378,11 @@ PRELUDE = r"""
     return ((opc << 30) | 0x18000000 | (2 << 5) | rt) >>> 0;
   }
 
-  function writeTrampoline(tramp, pc, insn, target, size, pageBytes, pageBase) {
+  function buildTrampoline(trampNum, pc, insn, target, size, pageBytes, pageBase) {
     var rt = insn & 31;
-    var trampNum = ptrNumber(tramp);
     var back = branchTo(trampNum + 4, pc + 4);
     if (back === null) {
-      return false;
+      return null;
     }
     var t = new Uint8Array(32);
     writeU32(t, 0, ldrLiteralEncoding(insn, rt));
@@ -343,8 +391,7 @@ PRELUDE = r"""
     for (var i = 0; i < size; i += 4) {
       writeU32(t, 8 + i, readU32(pageBytes, dataOff + i));
     }
-    Memory.writeByteArray(tramp, t.buffer);
-    return true;
+    return t;
   }
 
   function relocateSamePageLdrs(page, pageBytes) {
@@ -360,12 +407,11 @@ PRELUDE = r"""
       if (target < base || target >= base + PAGE) {
         continue;
       }
-      var tramp = allocNear(pc);
+      var tramp = placeTrampoline(pc, function (trampNum) {
+        return buildTrampoline(trampNum, pc, insn, target, size, pageBytes, base);
+      });
       if (tramp === null) {
         debugNote('[ts] no near trampoline for ldr at ' + ptr(pc));
-        return false;
-      }
-      if (!writeTrampoline(tramp, pc, insn, target, size, pageBytes, base)) {
         return false;
       }
       var b = branchTo(pc, ptrNumber(tramp));
@@ -396,10 +442,14 @@ PRELUDE = r"""
     // KPM binds the shadow page to the live page.  Put the live page back to
     // the bytes Frida found before activating the shadow; doing this after
     // PATCH makes KPM mark the new shadow DORMANT (write fault).
+    var mprotect = new NativeFunction(Module.findExportByName(null, "mprotect"), "int",
+        ["pointer","ulong","int"]);
     var orig = originals.get(key);
     if (orig !== undefined) {
       try {
+        mprotect(page, PAGE, 7);  // RWX
         Memory.writeByteArray(page, orig);
+        mprotect(page, PAGE, 5);  // RX
       } catch (e) {
         debugNote('[ts] restore live page before patch failed ' + key);
       }
@@ -409,7 +459,9 @@ PRELUDE = r"""
       console.log('[ts] PATCH failed page=' + key + ' ret=' + r);
       if (orig !== undefined) {
         try {
+          mprotect(page, PAGE, 7);
           Memory.writeByteArray(page, pageBytes.buffer);
+          mprotect(page, PAGE, 5);
         } catch (e) {
         }
       }
@@ -718,6 +770,73 @@ PRELUDE = r"""
   globalThis.Interceptor = interceptorWrapper;
   globalThis.Memory = memoryWrapper;
   debugNote('[ts] patch wrapper installed');
+
+  // Periodic scan for pages patched AFTER the initial C-layer scan (e.g.
+  // Java bridge rewrites libdl text during Java.perform()).  The C layer's
+  // g_timeout_add never fired because the GLib main loop is not running in
+  // the agent, so we re-scan from the JS event loop which IS reliable.
+  // Verified manually: prctl(PATCH) on libdl text page -> ndiff 8->0, no
+  // crash, app survives 20s of dlopen pressure.
+  try {
+    setInterval(function () {
+      if (disabled || detaching) return;
+      try {
+        Process.enumerateModules().forEach(function (m) {
+          if (!/lib(art|dvm|c|dl)\.so|linker(64)?$/.test(m.path)) return;
+          var ranges;
+          try { ranges = m.enumerateRanges('r-x'); }
+          catch (e) { return; }
+          ranges.forEach(function (r) {
+            var page = r.base;
+            var key = page.toString();
+            var pageBytes;
+            try { pageBytes = new Uint8Array(Memory.readByteArray(page, PAGE)); }
+            catch (e) { return; }
+            // Fast path: compare against the cached original bytes.  Only a
+            // page that changed since we last looked needs file I/O.
+            var known = originals.get(key);
+            if (known !== undefined) {
+              var k = new Uint8Array(known);
+              var same = true;
+              for (var i = 0; i < PAGE; i++) {
+                if (k[i] !== pageBytes[i]) { same = false; break; }
+              }
+              if (same) return;
+            }
+            var off = 0;
+            try { off = page.sub(m.base).toInt32(); }
+            catch (e) { off = 0; }
+            var diskBytes;
+            try {
+              var f = new File(m.path, 'rb');
+              f.seek(off);
+              diskBytes = new Uint8Array(f.readBytes(PAGE));
+              f.close();
+            } catch (e) { return; }
+            var sameAsDisk = true;
+            for (var j = 0; j < PAGE; j++) {
+              if (diskBytes[j] !== pageBytes[j]) { sameAsDisk = false; break; }
+            }
+            if (sameAsDisk) {
+              try { originals.set(key, pageBytes.buffer); } catch (e) {}
+              return;
+            }
+            // Live page is patched and no longer matches the shadow source:
+            // release the stale shadow, then re-shadow the new content.
+            if (active.has(key)) {
+              try { releasePage(page); } catch (e) {}
+              active.delete(key);
+            }
+            try { originals.set(key, diskBytes.buffer); } catch (e) {}
+            try { patchPage(page); } catch (e) { debugNote('[ts-scan] patchPage failed: ' + e); }
+          });
+        });
+      } catch (e) { debugNote('[ts-scan] enumerate failed: ' + e); }
+    }, 2000);
+    debugNote('[ts] periodic scan installed (2000ms)');
+  } catch (e) {
+    debugNote('[ts] setInterval unavailable: ' + e.message);
+  }
 
   try {
     installLinkerEnumFilter();
