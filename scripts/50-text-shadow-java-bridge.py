@@ -189,8 +189,14 @@ PRELUDE = r"""
     try {
       var m = Process.findModuleByAddress(a);
       // libc/linker/libdl pages are included for the linker-enumeration
-      // filter and for the Java bridge's libdl trampolines.
-      if (m === null || !/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path)) {
+      // filter and for the Java bridge's libdl trampolines.  AOT-compiled
+      // Java code (.oat, i.e. boot.oat) is included because
+      // frida-java-bridge rewrites ArtMethod entry points there.
+      if (m === null) {
+        return false;
+      }
+      if (!/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path) &&
+          !/\.oat$/.test(m.path)) {
         return false;
       }
       var r = Process.findRangeByAddress(a);
@@ -234,7 +240,10 @@ PRELUDE = r"""
       // silently left on the live (possibly hooked) baseline.
       try {
         var m = Process.findModuleByAddress(page);
-        if (m !== null && /(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path)) {
+        var diskCapable = (m !== null) &&
+          (/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path) ||
+           /\.oat$/.test(m.path));
+        if (diskCapable) {
           var off = null;
           try { off = page.sub(m.base).toInt32(); } catch (e) { off = null; }
           // off===null (resolution failed) must NOT become 0: file header
@@ -1064,6 +1073,67 @@ PRELUDE = r"""
     debugNote('[ts] periodic scan installed (2000ms)');
   } catch (e) {
     debugNote('[ts] setInterval unavailable: ' + e.message);
+  }
+
+  // AOT Java code (.oat) is patched by frida-java-bridge from the C layer, so
+  // neither Memory.patchCode nor the Interceptor wrapper sees it.  The only
+  // reliable tell is the inline hook it installs at each ArtMethod entry:
+  //   ldr x16, #8 ; br x16 ; .quad trampoline
+  // i.e. the 8-byte sequence below.  Scan for it and shadow the hit pages.
+  var OAT_HOOK_SIG = '50 00 00 58 00 02 1F D6';
+  var oatPages = new Set();
+
+  function scanOatHooks() {
+    var mods;
+    try {
+      mods = Process.enumerateModules();
+    } catch (e) {
+      return;
+    }
+    for (var i = 0; i < mods.length; i++) {
+      var m = mods[i];
+      if (!/\.oat$/.test(m.path)) {
+        continue;
+      }
+      var ranges;
+      try {
+        ranges = m.enumerateRanges('r-x');
+      } catch (e) {
+        continue;
+      }
+      for (var j = 0; j < ranges.length; j++) {
+        var r = ranges[j];
+        var hits;
+        try {
+          hits = Memory.scanSync(r.base, r.size, OAT_HOOK_SIG);
+        } catch (e) {
+          continue;
+        }
+        for (var k = 0; k < hits.length; k++) {
+          var page = pageOf(hits[k].address);
+          var key = page.toString();
+          if (active.has(key)) {
+            continue;
+          }
+          rememberOriginal(page);
+          if (pageIsOriginal(page)) {
+            // Already clean (e.g. hook removed); nothing to hide.
+            continue;
+          }
+          debugNote('[ts-oat] hook page ' + key + ' -> shadow');
+          patchPage(page);
+        }
+      }
+    }
+  }
+
+  try {
+    setInterval(function () {
+      if (disabled || detaching) return;
+      try { scanOatHooks(); } catch (e) { debugNote('[ts-oat] scan failed: ' + e); }
+    }, 2000);
+    debugNote('[ts] oat hook scan installed (2000ms)');
+  } catch (e) {
   }
 
   try {
