@@ -221,8 +221,67 @@ PRELUDE = r"""
   function rememberOriginal(page) {
     var key = page.toString();
     if (!originals.has(key)) {
+      var clean = null;
+      // The Java bridge writes libdl/libart text from the C layer BEFORE our
+      // Memory.patchCode wrapper sees it.  Reading the live page here would
+      // cache the already-hooked bytes as "original", so pageIsOriginal()
+      // later reports "no change" and flushDirty() skips shadow creation
+      // ("skip restored original page").  Prefer the on-disk clean bytes so
+      // the baseline is genuinely clean; fall back to the live page only if
+      // the module/file offset cannot be resolved or the disk page cannot be
+      // trusted as this module's clean image.
+      // Use the SAME strict regex as isLibart() so a bare module name is not
+      // silently left on the live (possibly hooked) baseline.
       try {
-        originals.set(key, Memory.readByteArray(page, PAGE));
+        var m = Process.findModuleByAddress(page);
+        if (m !== null && /(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path)) {
+          var off = null;
+          try { off = page.sub(m.base).toInt32(); } catch (e) { off = null; }
+          // off===null (resolution failed) must NOT become 0: file header
+          // bytes would be cached as this page's baseline.  Skip disk instead.
+          if (off !== null && off >= 0) {
+            var f = null;
+            try {
+              f = new File(m.path, 'rb');
+              f.seek(off);
+              var d = f.readBytes(PAGE);
+              if (d !== null && d.byteLength === PAGE) {
+                // Anchor check: disk must agree with the live page outside the
+                // hook window.  The bridge hook lives at a small offset (e.g.
+                // libdl .text +220); page head/tail are untouched.  If the head
+                // and tail already differ, the on-disk file is a DIFFERENT
+                // build than what is mapped (OTA/mismatched path) and must not
+                // be written back into the live page.
+                var live = Memory.readByteArray(page, PAGE);
+                if (live !== null && live.byteLength === PAGE) {
+                  var lv = new Uint8Array(live), dv = new Uint8Array(d);
+                  var anchor = true;
+                  for (var a = 0; a < 16; a++) {
+                    if (lv[a] !== dv[a] || lv[PAGE - 1 - a] !== dv[PAGE - 1 - a]) {
+                      anchor = false; break;
+                    }
+                  }
+                  if (anchor) { clean = d; }
+                  debugNote('[ts] original anchor ' + (anchor ? 'ok' : 'MISMATCH') +
+                            ' ' + key + ' off=' + off);
+                }
+              }
+            } catch (e) {
+            } finally {
+              if (f !== null) { try { f.close(); } catch (e2) {} }
+            }
+          }
+        }
+      } catch (e) {
+      }
+      try {
+        if (clean !== null) {
+          originals.set(key, clean);
+          debugNote('[ts] original from disk ' + key);
+        } else {
+          originals.set(key, Memory.readByteArray(page, PAGE));
+          debugNote('[ts] original from live ' + key);
+        }
       } catch (e) {
       }
     }
@@ -948,7 +1007,7 @@ PRELUDE = r"""
       if (disabled || detaching) return;
       try {
         Process.enumerateModules().forEach(function (m) {
-          if (!/lib(art|dvm|c|dl)\.so|linker(64)?$/.test(m.path)) return;
+          if (!/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path)) return;
           var ranges;
           try { ranges = m.enumerateRanges('r-x'); }
           catch (e) { return; }
@@ -969,15 +1028,18 @@ PRELUDE = r"""
               }
               if (same) return;
             }
-            var off = 0;
+            var off = null;
             try { off = page.sub(m.base).toInt32(); }
-            catch (e) { off = 0; }
+            catch (e) { off = null; }
+            if (off === null || off < 0) { return; }
             var diskBytes;
             try {
               var f = new File(m.path, 'rb');
               f.seek(off);
-              diskBytes = new Uint8Array(f.readBytes(PAGE));
+              var dr = f.readBytes(PAGE);
               f.close();
+              if (dr === null || dr.byteLength !== PAGE) { return; }
+              diskBytes = new Uint8Array(dr);
             } catch (e) { return; }
             var sameAsDisk = true;
             for (var j = 0; j < PAGE; j++) {
