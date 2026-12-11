@@ -100,6 +100,14 @@ jobs:
           python3 scripts/63-patch-code-restore-rx.py src/frida-mod
           python3 scripts/63-patch-code-restore-rx.py src/frida-mod --check
 
+      - name: Restore RX for softened code pages at shutdown
+        # 05g: gum_ensure_code_readable() leaves target code pages RWX and never
+        # puts them back; restore them at Gum shutdown so detach leaves no
+        # writable executable pages behind.
+        run: |
+          python3 scripts/61-softened-code-pages-restore.py src/frida-mod
+          python3 scripts/61-softened-code-pages-restore.py src/frida-mod --check
+
       - name: Make deflector thunks memfd-backed
         # 05c: anonymous RW deflector thunk -> /memfd:qvhhqbwp.
         run: |

@@ -66,6 +66,8 @@ python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
 python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod --check
 python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
 python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
+python3 scripts/61-softened-code-pages-restore.py src/frida-mod
+python3 scripts/61-softened-code-pages-restore.py src/frida-mod --check
 bash scripts/90-build-make.sh
 bash scripts/91-postbuild-full.sh build-identity.json
 
