@@ -201,6 +201,15 @@ def main():
         L(3, "yield builder.build (this).execute (cancellable);"),
         L(2, "}"),
         "",
+        L(2, "public async void unmap_memory (uint64 munmap_impl, uint64 address, size_t size,"),
+        L(4, "Cancellable? cancellable) throws Error, IOError {"),
+        L(3, "var builder = new BQvppnxs (munmap_impl, saved_regs);"),
+        L(3, "builder"),
+        L(4, ".add_argument (address)"),
+        L(4, ".add_argument (size);"),
+        L(3, "yield builder.build (this).execute (cancellable);"),
+        L(2, "}"),
+        "",
         L(2, "/* Switch protection by re-mapping the same file range in place."),
         L(2, " * mprotect() must not be used: adding PROT_EXEC to a file mapping is"),
         L(2, " * checked against SELinux execmod, which Android neverallows."),
@@ -221,7 +230,7 @@ def main():
         L(3, "if (res.status != COMPLETED)"),
         L(4, 'throw new Error.NOT_SUPPORTED ("Unexpected crash while trying to change memory protection");'),
         L(3, "if (res.return_value != address)"),
-        L(4, 'throw new Error.NOT_SUPPORTED ("Unexpected failure while trying to change memory protection");'),
+        L(4, 'throw new Error.NOT_SUPPORTED ("remap failed: want=0x%lx got=0x%lx".printf (address, res.return_value));'),
         L(2, "}"),
     ])
 
@@ -257,6 +266,8 @@ def main():
         + L(6, "allocation_base = yield allocate_memory_memfd (remote_memfd_create, remote_ftruncate,")
         + L(7, "remote_mmap, remote_close, allocation_size, fd_holder, cancellable);")
         + L(6, "memfd_fd = fd_holder[0];")
+        + L(6, "if (memfd_fd == 0)")
+        + L(7, 'throw new Error.NOT_SUPPORTED ("memfd fd was not propagated");')
         + L(6, "memfd_backed = true;")
         + L(5, "} catch (GLib.Error e) {")
         + L(6, "allocation_base = 0;")
@@ -311,6 +322,35 @@ def main():
         + L(2, "[NoReturn]")
         + T * 2 + "private static void throw_bootstrap_error",
         "bootstrap-return",
+    )
+
+    # ------------------------------------------------------------------
+    # 3b) 探测该域能否把 memfd 映射成可执行；不能就退回匿名 RWX
+    # ------------------------------------------------------------------
+    sub(
+        L(3, "result.allocated_stack.stack_base = (void *) (allocation_base + allocation_size - stack_size);"),
+        L(3, "if (memfd_backed) {")
+        + L(4, "bool exec_mapping_ok = true;")
+        + L(4, "try {")
+        + L(5, "yield remap_memory (remote_mmap, allocation_base, 4096,")
+        + L(6, "Posix.PROT_READ | Posix.PROT_EXEC, memfd_fd, 0, cancellable);")
+        + L(5, "yield remap_memory (remote_mmap, allocation_base, 4096,")
+        + L(6, "Posix.PROT_READ | Posix.PROT_WRITE, memfd_fd, 0, cancellable);")
+        + L(4, "} catch (GLib.Error e) {")
+        + L(5, "exec_mapping_ok = false;")
+        + L(4, "}")
+        + L(4, "if (!exec_mapping_ok) {")
+        + L(5, "yield unmap_memory (remote_munmap, allocation_base, allocation_size, cancellable);")
+        + L(5, "yield close_memory_file (remote_close, memfd_fd, cancellable);")
+        + L(5, "memfd_fd = 0;")
+        + L(5, "memfd_backed = false;")
+        + L(5, "allocation_base = yield allocate_memory (remote_mmap, allocation_size,")
+        + L(6, "Posix.PROT_READ | Posix.PROT_WRITE | Posix.PROT_EXEC, cancellable);")
+        + L(4, "}")
+        + L(3, "}")
+        + ""
+        + L(3, "result.allocated_stack.stack_base = (void *) (allocation_base + allocation_size - stack_size);"),
+        "bootstrap-exec-probe",
     )
 
     # ------------------------------------------------------------------
