@@ -183,7 +183,7 @@ def main():
         "\t\t\tres = yield map_builder.build (this).execute (cancellable);\n"
         "\t\t\tuint64 region_base = res.return_value;\n"
         "\t\t\tif (res.status != COMPLETED || region_base == MAP_FAILED) {\n"
-        "\t\t\t\tclose_memory_file (close_impl, fd);\n"
+        "\t\t\t\tyield close_memory_file (close_impl, fd, cancellable);\n"
         "\t\t\t\tthrow new Error.NOT_SUPPORTED (\"Unexpected failure while trying to map a memory file\");\n"
         "\t\t\t}\n"
         "\n"
@@ -353,7 +353,7 @@ def main():
 
     sub(
         "\t\tprivate static string fallback_ld;\n",
-        "\t\tprivate uint64 memfd_fd = 0;\n"
+        "\t\tprotected uint64 memfd_fd = 0;\n"
         "\n"
         "\t\tprivate static string fallback_ld;\n",
         "fd-field",
