@@ -30,6 +30,8 @@ bash scripts/00-fetch-source.sh
 echo "==> [2/9] 基础源码魔改（10 + 38）"
 python3 scripts/10-source-mod.py src/frida-mod --identity "$IDENTITY"
 python3 scripts/38-relabel-internal.py src/frida-mod --identity "$IDENTITY"
+python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod
+python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod --check
 
 echo "==> [3/9] gadget 专属行为层（45：B1-B3 + D1）"
 python3 scripts/45-gadget-extra-source.py src/frida-mod
@@ -41,6 +43,7 @@ python3 scripts/15-rename-meson-refs.py src/frida-mod
 
 echo "==> [5/9] 编译"
 bash scripts/20-build-native.sh "$HOST"
+bash scripts/74-libffi-memfd-wx.sh
 
 echo "==> [6/9] java-bridge 清理 + 增量重编"
 python3 scripts/34-patch-java-bridge.py src/frida-mod --identity "$IDENTITY"

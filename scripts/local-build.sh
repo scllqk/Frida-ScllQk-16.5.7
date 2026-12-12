@@ -1,27 +1,42 @@
 #!/bin/bash
-# 本地构建（source-mod + build），严格按 .github/workflows/build.yml 的 build job 顺序。
-# 不含 postbuild 的 48/49 字符串伪装（需要 out/ 产物后再做）。
+# 本地构建 —— 严格复刻 .github/workflows/build.yml 的 build job。
+#
+# 三步纪律（和 CI 一一对应，不要动顺序）：
+#   1. 源码补丁顺序 = build.yml 里 step 的顺序
+#   2. 编译 → 74（libffi memfd）→ 重链接 → Java/ObjC 链 → 重链接
+#   3. postbuild = 91（30/39/41/P4/P5/P6/37/collect）→ 47（强化版 gadget）→ md5sums
+#
+# 用法: bash scripts/local-build.sh [SEED] [--skip-gadget]
+# 产物: dist/（与 CI Release 同构）+ out/（server/agent/gadget）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-SEED="${1:-2456574419}"
+SEED="2456574419"
+SKIP_GADGET=0
+for a in "$@"; do
+  case "$a" in
+    --skip-gadget) SKIP_GADGET=1 ;;
+    *) SEED="$a" ;;
+  esac
+done
+
 export PATH="/home/qk/.local/bin:$PATH"
-# deps/toolchain 自带的 ninja 1.11.x 必须优先于 PATH 里的 1.12.x：后者会把
-# 1.11.x 写的 .ninja_log(v5) 判成 too old 并清掉，导致下一次全量重编。
+# deps/toolchain 自带的 ninja 1.11.x 必须优先：1.12.x 会把 v5 日志判成过旧并清空，
+# 下一次 1.11.x 就全量重编 282 步。
 if [ -x "$PWD/src/frida-mod/deps/toolchain-linux-x86_64/bin/ninja" ]; then
   export PATH="$PWD/src/frida-mod/deps/toolchain-linux-x86_64/bin:$PATH"
 fi
 : "${ANDROID_NDK_ROOT:=/home/qk/frida-build/android-ndk-r25c}"
 export ANDROID_NDK_ROOT
 
-echo "==> [1/4] 重建干净的 frida-mod"
+echo "==> [1/6] 重建干净 frida-mod（10 是改名型补丁，不可重复叠加）"
 rm -rf src/frida-mod
 cp -R src/frida src/frida-mod
 
-echo "==> [2/4] identity (seed=$SEED)"
+echo "==> [2/6] identity (seed=$SEED)"
 python3 scripts/36-identity-config.py --out build-identity.json --seed "$SEED"
 
-echo "==> [3/4] source patches（按 workflow 顺序）"
+echo "==> [3/6] 源码补丁（严格按 build.yml 顺序）"
 python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 python3 scripts/59-linker-unlink.py src/frida-mod
 python3 scripts/62-memfd-code-pages.py src/frida-mod
@@ -39,24 +54,24 @@ python3 scripts/17-skip-selinux-write.py src/frida-mod
 python3 scripts/15-rename-meson-refs.py src/frida-mod
 python3 scripts/53-backport-zymbiote.py src/frida-mod
 bash scripts/53-build-zymbiote.sh
+# 75 放在最后一个源码补丁：它往 helper-backend 里插新方法，越晚打越不会
+# 干扰前面那些按锚点定位的补丁。
+python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod
+python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod --check
 
-echo "==> [4/4] build (android-arm64)"
+echo "==> [4/6] 编译 + libffi memfd 化 + 重链接"
 bash scripts/20-build-native.sh android-arm64
+# 74 必须在 20 之后：SDK 由它 deploy。改完 libffi.a 只有重新链接才会进产物。
+bash scripts/74-libffi-memfd-wx.sh
+bash scripts/90-build-make.sh
 
-# 50 patches the Java bridge inside build/, so it must run after the first
-# build and be followed by an incremental make (node_modules is not a ninja
-# dependency; the script deletes the runtime intermediates to force a rebuild).
-# 顺序与 CI 的 "Java/ObjC layer feature cleanup + incremental rebuild" 一致：
-# 34 (identity) → 34b (删 libart hook 安装器) → 50 (text-shadow) →
-# 54 (access_flags) → 51 (system_server launch-timeout) → 52 (ADRP 跳板) → make。
-# 90-build-make.sh pins the toolchain ninja and tees to a log so the rebuild
-# does not look hung while make buffers its output.
+echo "==> [5/6] Java/ObjC 层清理 + 增量重编"
 python3 scripts/34-patch-java-bridge.py src/frida-mod --identity build-identity.json
 ITEMS="${DROP_HOOKS:-jdwp,interp,oat,pretty,gc,jdwpsym}"
 if [ "$ITEMS" != "none" ]; then
   python3 scripts/34b-drop-libart-hooks.py src/frida-mod --items "$ITEMS"
 else
-  echo "drop_hooks=none —— 跳过 34b"
+  echo "  drop_hooks=none —— 跳过 34b"
 fi
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
@@ -69,9 +84,27 @@ python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
 python3 scripts/61-softened-code-pages-restore.py src/frida-mod
 python3 scripts/61-softened-code-pages-restore.py src/frida-mod --check
 bash scripts/90-build-make.sh
+
+echo "==> [6/6] postbuild 全链（= CI）"
 bash scripts/91-postbuild-full.sh build-identity.json
 
-echo "==> 产物"
-ls -la build/subprojects/frida-core/server/scllqk-server \
-       build/subprojects/frida-core/lib/agent/scllqk-agent.so 2>/dev/null || true
-md5sum build/subprojects/frida-core/server/scllqk-server 2>/dev/null || true
+if [ "$SKIP_GADGET" = "0" ]; then
+  echo "==> [6/6+] 第二次构建：强化版 gadget（会 rm -rf src/frida-mod 重建）"
+  bash scripts/47-build-gadget-extra.sh android-arm64 build-identity.json
+else
+  echo "==> 跳过 47；dist 里会缺 scllqk-gadget.so / gadget-gtypes.json"
+fi
+
+echo "==> 校验和"
+[ -f dist/scllqk-gadget.so ] || cp out/scllqk-gadget.so dist/
+find dist -maxdepth 1 -type f -exec md5sum {} + | tee dist/md5sums.txt
+
+echo
+echo "==> dist/"
+ls -la dist/
+echo
+echo "==> 打包（与 CI artifact 同名结构）"
+NAME="scllqk-frida-android-arm64-$(date +%Y%m%d-%H%M%S)"
+(cd dist && zip -qr "../${NAME}.zip" .)
+ls -l "${NAME}.zip"
+echo "完成: $(pwd)/${NAME}.zip"

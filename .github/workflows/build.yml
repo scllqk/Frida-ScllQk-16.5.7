@@ -253,6 +253,16 @@ jobs:
       - name: Backport Zymbiote spawn path (17.6.2)
         run: python3 scripts/53-backport-zymbiote.py src/frida-mod
 
+      - name: Make helper bootstrap region memfd-backed (72KB anonymous RWX)
+        # 注入用的 bootstrapper/loader 区原本是一整块匿名 rwxp（约 72KB）。
+        # 改成 memfd_create("jit-cache") + W^X：需要执行时用 mmap(MAP_FIXED)
+        # 原地重映射换保护。不能用 mprotect —— 给已有文件映射加 PROT_EXEC 走
+        # SELinux 的 execmod 权限，Android 全局 neverallow；mmap 带 PROT_EXEC
+        # 只查 file:execute + file:map，这两条 frida_sepolicy 已授权。
+        run: |
+          python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod
+          python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod --check
+
       - name: Install build deps (python3.11 + node20)
         run: |
           set -e
@@ -280,6 +290,16 @@ jobs:
 
       - name: Build (native)
         run: bash scripts/20-build-native.sh "${{ inputs.target_host || 'android-arm64' }}"
+
+      - name: Make libffi closures memfd-backed (kill the last anonymous RWX)
+        # 4KB 匿名 rwxp 来自 libffi 的 ffi_closure_alloc 池。改成 memfd 双映射
+        # （code / data 分成两次 mmap 同一个 memfd），memfd 名用 jit-cache
+        # 与 ART 自己的 JIT 缓存同名。必须在 20-build-native 之后：SDK 由它
+        # deploy；改完 libffi.a 只有重新链接才会进产物。
+        run: |
+          bash scripts/74-libffi-memfd-wx.sh
+          bash scripts/74-libffi-memfd-wx.sh --check
+          bash scripts/90-build-make.sh
 
       - name: Java/ObjC layer feature cleanup + incremental rebuild
         run: |
