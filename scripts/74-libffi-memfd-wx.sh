@@ -178,7 +178,7 @@ PY
 # 3. 交叉文件（每个架构一份，最小集，只给 libffi 的 meson 用）
 # ---------------------------------------------------------------------------
 say "[3/5] 生成交叉文件"
-write_cross() {  # $1=arch  $2=cpu_family  $3=cpu  $4=clang wrapper
+write_cross() {  # $1=arch  $2=cpu_family  $3=cpu  $4=clang wrapper  $5=额外 c_args 后缀
   cat > "$WORK/cross-$1.txt" <<EOF
 [binaries]
 c = '$LLVM_BIN/$4'
@@ -186,7 +186,7 @@ ar = '$LLVM_BIN/llvm-ar'
 strip = '$LLVM_BIN/llvm-strip'
 
 [built-in options]
-c_args = ['-DANDROID', '-fPIC', '-O2', '-ffunction-sections', '-fdata-sections']
+c_args = ['-DANDROID', '-fPIC', '-O2', '-ffunction-sections', '-fdata-sections'$5]
 c_link_args = ['-Wl,-z,relro', '-Wl,-z,noexecstack', '-Wl,--gc-sections']
 
 [properties]
@@ -199,8 +199,10 @@ cpu = '$3'
 endian = 'little'
 EOF
 }
-write_cross arm64 aarch64 aarch64 aarch64-linux-android21-clang
-write_cross arm   arm     armv7-a armv7a-linux-androideabi21-clang
+write_cross arm64 aarch64 aarch64 aarch64-linux-android21-clang ""
+# 32 位必须关掉 LFS：NDK r25 默认 _FILE_OFFSET_BITS=64，会把 mmap 重定向成
+# mmap64，而 API 21 的 32 位桩里没有这个符号 —— 链接时 undefined symbol。
+write_cross arm   arm     armv7-a armv7a-linux-androideabi21-clang ", '-D_FILE_OFFSET_BITS=32'"
 
 # ---------------------------------------------------------------------------
 # 4. 两个架构分别编译
