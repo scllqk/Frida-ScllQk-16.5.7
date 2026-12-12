@@ -30,8 +30,19 @@ fi
 export ANDROID_NDK_ROOT
 
 echo "==> [1/6] 重建干净 frida-mod（10 是改名型补丁，不可重复叠加）"
+# 保留已 deploy 的 deps：构建机到 build.frida.re 的传输会被重置（TLS 能握手、
+# 数据 0 字节），而 src/frida 里没有 deps 副本，删掉就得重新下载。
+DEPS_CACHE="$PWD/src/.deps-cache"
+if [ -d src/frida-mod/deps ]; then
+  rm -rf "$DEPS_CACHE"
+  mv src/frida-mod/deps "$DEPS_CACHE"
+fi
 rm -rf src/frida-mod
 cp -R src/frida src/frida-mod
+if [ -d "$DEPS_CACHE" ]; then
+  rm -rf src/frida-mod/deps
+  mv "$DEPS_CACHE" src/frida-mod/deps
+fi
 
 echo "==> [2/6] identity (seed=$SEED)"
 python3 scripts/36-identity-config.py --out build-identity.json --seed "$SEED"

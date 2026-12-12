@@ -24,8 +24,18 @@ if [ ! -f "$IDENTITY" ]; then
 fi
 
 echo "==> [1/9] 重建干净源码树（复用已 clone 的 src/frida）"
+# 保留已 deploy 的 deps（构建机到 build.frida.re 会被重置）。
+DEPS_CACHE="$PWD/src/.deps-cache"
+if [ -d src/frida-mod/deps ]; then
+  rm -rf "$DEPS_CACHE"
+  mv src/frida-mod/deps "$DEPS_CACHE"
+fi
 rm -rf src/frida-mod
 bash scripts/00-fetch-source.sh
+if [ -d "$DEPS_CACHE" ]; then
+  rm -rf src/frida-mod/deps
+  mv "$DEPS_CACHE" src/frida-mod/deps
+fi
 
 echo "==> [2/9] 基础源码魔改（10 + 38）"
 python3 scripts/10-source-mod.py src/frida-mod --identity "$IDENTITY"
