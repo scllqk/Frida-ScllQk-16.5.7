@@ -230,7 +230,7 @@ def main():
         L(3, "if (res.status != COMPLETED)"),
         L(4, 'throw new Error.NOT_SUPPORTED ("Unexpected crash while trying to change memory protection");'),
         L(3, "if (res.return_value != address)"),
-        L(4, 'throw new Error.NOT_SUPPORTED ("remap failed: want=0x%lx got=0x%lx".printf (address, res.return_value));'),
+        L(4, 'throw new Error.NOT_SUPPORTED ("remap failed: want=0x%lx got=0x%lx len=%lu fd=%lu prot=%d".printf ((ulong) address, (ulong) res.return_value, (ulong) size, (ulong) fd, prot));'),
         L(2, "}"),
     ])
 
@@ -340,6 +340,8 @@ def main():
         + L(5, "exec_mapping_ok = false;")
         + L(4, "}")
         + L(4, "if (!exec_mapping_ok) {")
+        + L(5, "/* 该域的 memfd 标签不允许 PROT_EXEC 映射（例如缺 *_tmpfs 的")
+        + L(5, " * execute 规则）。退回匿名 RWX，宁可留一条 rwxp 也不能注入失败。 */")
         + L(5, "yield unmap_memory (remote_munmap, allocation_base, allocation_size, cancellable);")
         + L(5, "yield close_memory_file (remote_close, memfd_fd, cancellable);")
         + L(5, "memfd_fd = 0;")

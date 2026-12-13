@@ -138,6 +138,23 @@ allow domain {label}_file file {{ open read getattr execute map }}
 # helper 的 memfd 没有 setfilecon（上游也是），保持 tmpfs 标签，目标域也要能 map
 allow domain tmpfs file {{ open read write getattr execute map }}
 
+# ---- 域专属 tmpfs 类型（memfd 的真实标签）----
+# memfd_create 出来的文件标签不是通用 tmpfs，而是按创建域派生：
+#   system_server -> system_server_tmpfs、zygote -> zygote_tmpfs …
+# 只授权通用 tmpfs 时，这些域往 memfd 上加 PROT_EXEC 会被拒——规则带
+# dontaudit，dmesg 里一条 AVC 都没有，只看到 mmap 返回 MAP_FAILED。
+# 实测：system_server 域首次注入 agent 时枚举/attach 全挂，补上即可。
+allow domain system_server_tmpfs file {{ open read write getattr execute map }}
+allow domain system_server_startup_tmpfs file {{ open read write getattr execute map }}
+allow domain zygote_tmpfs file {{ open read write getattr execute map }}
+allow domain app_zygote_tmpfs file {{ open read write getattr execute map }}
+allow domain webview_zygote_tmpfs file {{ open read write getattr execute map }}
+allow domain surfaceflinger_tmpfs file {{ open read write getattr execute map }}
+allow domain mediaserver_tmpfs file {{ open read write getattr execute map }}
+allow domain audioserver_tmpfs file {{ open read write getattr execute map }}
+allow domain cameraserver_tmpfs file {{ open read write getattr execute map }}
+allow domain artd_tmpfs file {{ open read write getattr execute map }}
+
 # ---- 可执行内存映射 ----
 allow su su process execmem
 allow ksu ksu process execmem
@@ -189,6 +206,7 @@ def main() -> int:
                   f"type {label}_{mfdtype} file_type",
                   f"allow su {label}_{mfdtype} file",
                   f"allow ksu {label}_{mfdtype} file",
+                  "allow domain system_server_tmpfs file",
                   "allow su su process execmem",
                   "allow ksu ksu process execmem",
                   "allow su su fd use",

@@ -86,6 +86,8 @@ else
 fi
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
+python3 scripts/58-libc-text-shadow.py src/frida-mod
+python3 scripts/58-libc-text-shadow.py src/frida-mod --check
 python3 scripts/54-restore-art-flags.py src/frida-mod
 python3 scripts/54-restore-art-flags.py src/frida-mod --check
 python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
