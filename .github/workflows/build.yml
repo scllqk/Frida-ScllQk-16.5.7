@@ -45,6 +45,11 @@ on:
         # 用 string 而不是 choice：choice 每次加一项都要改 workflow 枚举，
         # 且无法预知组合顺序；未知项由 34b 自己报错（fail loud）。
         type: string
+      skip_art_flags:
+        description: 'A/B: skip 54 ArtMethod flags restore (test Java hook functionality)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -316,8 +321,12 @@ jobs:
           # 50 把 KPM text-shadow ABI 接到真实 frida-java-bridge 的 libart 补丁上
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
-          python3 scripts/54-restore-art-flags.py src/frida-mod
-          python3 scripts/54-restore-art-flags.py src/frida-mod --check
+          if [ "${{ inputs.skip_art_flags }}" != "true" ]; then
+            python3 scripts/54-restore-art-flags.py src/frida-mod
+            python3 scripts/54-restore-art-flags.py src/frida-mod --check
+          else
+            echo "skip_art_flags=true —— 跳过 54（A/B 功能验证用，不能作为最终产物）"
+          fi
           # 51 system_server 的 launch-timeout 可选 hook 在 Android 14 会抛
           # invalid address；只包 system_server 这一处，不能吞 target 错误
           python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
