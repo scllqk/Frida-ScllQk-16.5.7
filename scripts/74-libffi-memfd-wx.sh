@@ -140,8 +140,8 @@ else:
     # 3) memfd-back the closure pool itself.
     if "scllqk: memfd closure pool" not in s:
         sub(
-            "#include <sys/mman.h>\\n",
-            "#include <sys/mman.h>\\n#include <sys/syscall.h>\\n",
+            "#include <sys/mman.h>\n#define LACKS_SYS_MMAN_H 1\n",
+            "#include <sys/mman.h>\n#include <sys/syscall.h>\n#define LACKS_SYS_MMAN_H 1\n",
             "syscall-include",
         )
         sub(
