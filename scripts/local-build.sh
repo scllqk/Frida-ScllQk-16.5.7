@@ -52,12 +52,18 @@ python3 scripts/10-source-mod.py src/frida-mod --identity build-identity.json
 python3 scripts/59-linker-unlink.py src/frida-mod
 python3 scripts/62-memfd-code-pages.py src/frida-mod
 python3 scripts/63-patch-code-restore-rx.py src/frida-mod
+# 05g: softened code pages 在 Gum shutdown 恢复 RX（CI build.yml:113，必须编译前打）
+python3 scripts/61-softened-code-pages-restore.py src/frida-mod
+python3 scripts/61-softened-code-pages-restore.py src/frida-mod --check
 python3 scripts/64-memfd-deflector-thunk.py src/frida-mod
 python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod
 python3 scripts/67-memfd-name-jit-cache.py src/frida-mod
 python3 scripts/73-quiescent-api.py src/frida-mod
 python3 scripts/65-interceptor-restore-rx.py src/frida-mod
 python3 scripts/56-sigtrap-passthrough.py src/frida-mod
+# 58: libdl/libart .text shadow（CI build.yml:233，编译前打）
+python3 scripts/58-libc-text-shadow.py src/frida-mod
+python3 scripts/58-libc-text-shadow.py src/frida-mod --check
 python3 scripts/57-fd-peercred.py src/frida-mod
 python3 scripts/55-signal-filter.py src/frida-mod
 python3 scripts/38-relabel-internal.py src/frida-mod --identity build-identity.json
@@ -80,28 +86,46 @@ bash scripts/90-build-make.sh
 
 echo "==> [5/6] Java/ObjC 层清理 + 增量重编"
 python3 scripts/34-patch-java-bridge.py src/frida-mod --identity build-identity.json
-ITEMS="${DROP_HOOKS:-jdwp,interp,oat,pretty,gc,jdwpsym}"
+ITEMS="${DROP_HOOKS:-jdwp,interp,pretty,gc,jdwpsym}"   # 最终配置：E1 删、E2 保留并改名
+export ITEMS DROP_HOOKS="$ITEMS"   # 47 第二阶段也要用同一套 drop_hooks
 if [ "$ITEMS" != "none" ]; then
   python3 scripts/34b-drop-libart-hooks.py src/frida-mod --items "$ITEMS"
 else
   echo "  drop_hooks=none —— 跳过 34b"
 fi
+# 35: E2 保留（drop_hooks 不含 oat），只改名为中性标识；与 CI 同位置同参数
+python3 scripts/35-stealth-java-bridge-rename.py src/frida-mod
+python3 scripts/35-stealth-java-bridge-rename.py src/frida-mod --check
+# 50 把 KPM text-shadow ABI 接到真实 frida-java-bridge 的 libart 补丁上
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
-python3 scripts/58-libc-text-shadow.py src/frida-mod
-python3 scripts/58-libc-text-shadow.py src/frida-mod --check
-python3 scripts/54-restore-art-flags.py src/frida-mod
-python3 scripts/54-restore-art-flags.py src/frida-mod --check
+if [ "${SKIP_ART_FLAGS:-false}" != "true" ]; then
+  python3 scripts/54-restore-art-flags.py src/frida-mod
+  python3 scripts/54-restore-art-flags.py src/frida-mod --check
+else
+  echo "SKIP_ART_FLAGS=true —— 跳过 54（A/B 功能验证用，不能作为最终产物）"
+fi
 python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod
 python3 scripts/51-wrap-system-server-launch-timeout.py src/frida-mod --check
 python3 scripts/52-patch-arm64-interceptor.py src/frida-mod
 python3 scripts/52-patch-arm64-interceptor.py src/frida-mod --check
-python3 scripts/61-softened-code-pages-restore.py src/frida-mod
-python3 scripts/61-softened-code-pages-restore.py src/frida-mod --check
+# 55/57 必须在 Java 层补丁之后再刷一遍（CI build.yml:339-342）
+python3 scripts/55-signal-filter.py src/frida-mod
+python3 scripts/57-fd-peercred.py src/frida-mod
+python3 scripts/57-fd-peercred.py src/frida-mod --check
 bash scripts/90-build-make.sh
 
 echo "==> [6/6] postbuild 全链（= CI）"
 bash scripts/91-postbuild-full.sh build-identity.json
+
+# 必须在 47 之前收集：47 会重铺源码并重编，out/ 里的 server 会变成没跑名字层的副本
+echo "==> [6/6] 收集 server/identity 到 dist（47 之前，CI 同款）"
+mkdir -p dist
+cp out/scllqk-server dist/
+cp build-identity.json dist/
+if grep -aq "GUM_" dist/scllqk-server; then echo "✗ GUM_ 未清零"; exit 1; fi
+if grep -aq "subprojects" dist/scllqk-server; then echo "✗ subprojects 未清零"; exit 1; fi
+if grep -aq "bindings/gumjs/gumv8" dist/scllqk-server; then echo "✗ gumv8 未清零"; exit 1; fi
 
 if [ "$SKIP_GADGET" = "0" ]; then
   echo "==> [6/6+] 第二次构建：强化版 gadget（会 rm -rf src/frida-mod 重建）"
