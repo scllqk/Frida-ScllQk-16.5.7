@@ -195,7 +195,7 @@ PRELUDE = r"""
       if (m === null) {
         return false;
       }
-      if (!/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path) &&
+      if (!/(^|\/)(lib(art|dvm|c|dl|sigchain)\.so|linker(64)?)$/.test(m.path) &&
           !/\.oat$/.test(m.path)) {
         return false;
       }

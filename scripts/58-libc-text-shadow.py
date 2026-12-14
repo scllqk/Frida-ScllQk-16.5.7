@@ -56,7 +56,8 @@ static gboolean
 scl_text_shadow_target (const char * name)
 {
   return strstr (name, "/libc.so") != NULL ||
-         strstr (name, "/libdl.so") != NULL;
+         strstr (name, "/libdl.so") != NULL ||
+         strstr (name, "/libsigchain.so") != NULL;
 }
 
 static gboolean
