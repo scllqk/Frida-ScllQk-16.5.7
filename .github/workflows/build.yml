@@ -308,6 +308,10 @@ jobs:
           else
             echo "drop_hooks=none —— 跳过 34b"
           fi
+          # 35: E1/E2 必须保留（drop_hooks 不含 interp/oat），只改名为中性标识，
+          #     否则 Android 14 的 Java replacement 会静默失效；50/54/61 负责隐藏写入。
+          python3 scripts/35-stealth-java-bridge-rename.py src/frida-mod
+          python3 scripts/35-stealth-java-bridge-rename.py src/frida-mod --check
           # 50 把 KPM text-shadow ABI 接到真实 frida-java-bridge 的 libart 补丁上
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
