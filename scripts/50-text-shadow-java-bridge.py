@@ -469,6 +469,67 @@ PRELUDE = r"""
     return ok ? arena.base.add(off) : null;
   }
 
+  /* scllqk-77-stray-fd-sweep: Java.perform() leaves one 4 KB "/memfd:jit-cache" fd open in
+   * the target (measured: fd 158, fstat st_size=4096, no owner ever closes
+   * it).  A detector that readlinks its own fds sees it.  Sweep and close any
+   * jit-cache fd whose file is <= 64 KB: those are our 4 KB arena/closure
+   * pages, while ART's JIT code cache is tens of MB, so it is never touched.
+   * Closing is safe because the mappings keep their own reference. */
+  var sweepFns = null;
+  function sweepStrayMemfdFds() {
+    if (disabled || detaching) return;
+    if (sweepFns === null) {
+      var o = Module.findExportByName(null, 'opendir');
+      var rd = Module.findExportByName(null, 'readdir');
+      var cd = Module.findExportByName(null, 'closedir');
+      var rl = Module.findExportByName(null, 'readlinkat');
+      var fs = Module.findExportByName(null, 'fstat');
+      if (o === null || rd === null || cd === null || rl === null ||
+          fs === null || closeFn === null) return;
+      sweepFns = {
+        opendir: new NativeFunction(o, 'pointer', ['pointer']),
+        readdir: new NativeFunction(rd, 'pointer', ['pointer']),
+        closedir: new NativeFunction(cd, 'int', ['pointer']),
+        readlinkat: new NativeFunction(rl, 'long',
+          ['int', 'pointer', 'pointer', 'ulong']),
+        fstat: new NativeFunction(fs, 'int', ['int', 'pointer'])
+      };
+    }
+    var dir;
+    try { dir = sweepFns.opendir(Memory.allocUtf8String('/proc/self/fd')); }
+    catch (e) { return; }
+    if (dir.isNull()) return;
+    var victims = [];
+    try {
+      var ent;
+      while ((ent = sweepFns.readdir(dir)) !== null && !ent.isNull()) {
+        var name = ent.add(19).readCString();
+        if (name === null || name === '.' || name === '..') continue;
+        var fd = parseInt(name, 10);
+        if (isNaN(fd) || fd < 0) continue;
+        var buf = Memory.alloc(256);
+        var n;
+        try {
+          n = sweepFns.readlinkat(-100,
+            Memory.allocUtf8String('/proc/self/fd/' + name), buf, 255);
+        } catch (e) { continue; }
+        if (n <= 0) continue;
+        var t = buf.readCString(n);
+        if (t.indexOf('/memfd:jit-cache') < 0) continue;
+        var st = Memory.alloc(128);
+        if (sweepFns.fstat(fd, st) !== 0) continue;
+        var size = st.add(48).readU32();  /* bionic arm64: st_size low word */
+        if (size > 0 && size <= 65536) victims.push(fd);
+      }
+    } finally {
+      try { sweepFns.closedir(dir); } catch (e) {}
+    }
+    victims.forEach(function (fd) {
+      try { closeFn(fd); debugNote('[ts] closed stray jit-cache fd ' + fd); }
+      catch (e) {}
+    });
+  }
+
   function createArena(pc, bytesFn) {
     var pageBase = Math.floor(pc / PAGE) * PAGE;
     var limit = 0x7f00000;
@@ -1014,6 +1075,7 @@ PRELUDE = r"""
   try {
     setInterval(function () {
       if (disabled || detaching) return;
+      try { sweepStrayMemfdFds(); } catch (e) {}
       try {
         Process.enumerateModules().forEach(function (m) {
           if (!/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path)) return;
@@ -1071,6 +1133,7 @@ PRELUDE = r"""
       } catch (e) { debugNote('[ts-scan] enumerate failed: ' + e); }
     }, 2000);
     debugNote('[ts] periodic scan installed (2000ms)');
+    try { sweepStrayMemfdFds(); } catch (e) {}
   } catch (e) {
     debugNote('[ts] setInterval unavailable: ' + e.message);
   }
