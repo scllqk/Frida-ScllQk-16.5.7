@@ -108,14 +108,23 @@ PRELUDE = r"""
   var PAGE_MASK = ptr('0xfffffffffffff000');
   var PR_WXSHADOW_PATCH = 0x57580006;
   var PR_WXSHADOW_RELEASE = 0x57580008;
+  var MAP_SHARED = 1;
   var MAP_PRIVATE = 2;
   var MAP_ANON = 0x20;
   var MAP_FIXED_NOREPLACE = 0x100000;
   var PROT_RWX = 7;
+  var PROT_RW = 3;
+  var PROT_RX = 5;
 
   var prctl;
   var mmapFn = null;
   var munmapFn = null;
+  var mprotectFn = null;
+  var memfdFn = null;
+  var ftruncateFn = null;
+  var closeFn = null;
+  var writeFn = null;
+  var memfdName = null;
   try {
     prctl = new NativeFunction(
       Module.getExportByName(null, 'prctl'),
@@ -131,6 +140,30 @@ PRELUDE = r"""
     if (munmapPtr !== null) {
       munmapFn = new NativeFunction(munmapPtr, 'int', ['pointer', 'ulong']);
     }
+    var mprotectPtr = Module.findExportByName(null, 'mprotect');
+    if (mprotectPtr !== null) {
+      mprotectFn = new NativeFunction(mprotectPtr, 'int',
+        ['pointer', 'ulong', 'int']);
+    }
+    var memfdPtr = Module.findExportByName(null, 'memfd_create');
+    if (memfdPtr !== null) {
+      memfdFn = new NativeFunction(memfdPtr, 'int', ['pointer', 'int']);
+    }
+    var ftruncatePtr = Module.findExportByName(null, 'ftruncate');
+    if (ftruncatePtr !== null) {
+      ftruncateFn = new NativeFunction(ftruncatePtr, 'int', ['int', 'int64']);
+    }
+    var closePtr = Module.findExportByName(null, 'close');
+    if (closePtr !== null) {
+      closeFn = new NativeFunction(closePtr, 'int', ['int']);
+    }
+    var writePtr = Module.findExportByName(null, 'write');
+    if (writePtr !== null) {
+      // 'int' return: an 'int64' return is an Int64 object, not a Number,
+      // so comparing it against t.length would always fail.
+      writeFn = new NativeFunction(writePtr, 'int', ['int', 'pointer', 'ulong']);
+    }
+    memfdName = Memory.allocUtf8String('jit-cache');
   } catch (e) {
     return;
   }
@@ -138,6 +171,8 @@ PRELUDE = r"""
   var active = new Set();
   var dirty = new Set();
   var originals = new Map();
+  var trampPages = [];
+  var trampArenas = [];
   var disabled = false;
   var detaching = false;
   var warned = false;
@@ -153,8 +188,15 @@ PRELUDE = r"""
   function isLibart(a) {
     try {
       var m = Process.findModuleByAddress(a);
-      // libc/linker pages are included for the linker-enumeration filter.
-      if (m === null || !/(^|\/)(lib(art|dvm|c)\.so|linker(64)?)$/.test(m.path)) {
+      // libc/linker/libdl pages are included for the linker-enumeration
+      // filter and for the Java bridge's libdl trampolines.  AOT-compiled
+      // Java code (.oat, i.e. boot.oat) is included because
+      // frida-java-bridge rewrites ArtMethod entry points there.
+      if (m === null) {
+        return false;
+      }
+      if (!/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path) &&
+          !/\.oat$/.test(m.path)) {
         return false;
       }
       var r = Process.findRangeByAddress(a);
@@ -185,8 +227,70 @@ PRELUDE = r"""
   function rememberOriginal(page) {
     var key = page.toString();
     if (!originals.has(key)) {
+      var clean = null;
+      // The Java bridge writes libdl/libart text from the C layer BEFORE our
+      // Memory.patchCode wrapper sees it.  Reading the live page here would
+      // cache the already-hooked bytes as "original", so pageIsOriginal()
+      // later reports "no change" and flushDirty() skips shadow creation
+      // ("skip restored original page").  Prefer the on-disk clean bytes so
+      // the baseline is genuinely clean; fall back to the live page only if
+      // the module/file offset cannot be resolved or the disk page cannot be
+      // trusted as this module's clean image.
+      // Use the SAME strict regex as isLibart() so a bare module name is not
+      // silently left on the live (possibly hooked) baseline.
       try {
-        originals.set(key, Memory.readByteArray(page, PAGE));
+        var m = Process.findModuleByAddress(page);
+        var diskCapable = (m !== null) &&
+          (/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path) ||
+           /\.oat$/.test(m.path));
+        if (diskCapable) {
+          var off = null;
+          try { off = page.sub(m.base).toInt32(); } catch (e) { off = null; }
+          // off===null (resolution failed) must NOT become 0: file header
+          // bytes would be cached as this page's baseline.  Skip disk instead.
+          if (off !== null && off >= 0) {
+            var f = null;
+            try {
+              f = new File(m.path, 'rb');
+              f.seek(off);
+              var d = f.readBytes(PAGE);
+              if (d !== null && d.byteLength === PAGE) {
+                // Anchor check: disk must agree with the live page outside the
+                // hook window.  The bridge hook lives at a small offset (e.g.
+                // libdl .text +220); page head/tail are untouched.  If the head
+                // and tail already differ, the on-disk file is a DIFFERENT
+                // build than what is mapped (OTA/mismatched path) and must not
+                // be written back into the live page.
+                var live = Memory.readByteArray(page, PAGE);
+                if (live !== null && live.byteLength === PAGE) {
+                  var lv = new Uint8Array(live), dv = new Uint8Array(d);
+                  var anchor = true;
+                  for (var a = 0; a < 16; a++) {
+                    if (lv[a] !== dv[a] || lv[PAGE - 1 - a] !== dv[PAGE - 1 - a]) {
+                      anchor = false; break;
+                    }
+                  }
+                  if (anchor) { clean = d; }
+                  debugNote('[ts] original anchor ' + (anchor ? 'ok' : 'MISMATCH') +
+                            ' ' + key + ' off=' + off);
+                }
+              }
+            } catch (e) {
+            } finally {
+              if (f !== null) { try { f.close(); } catch (e2) {} }
+            }
+          }
+        }
+      } catch (e) {
+      }
+      try {
+        if (clean !== null) {
+          originals.set(key, clean);
+          debugNote('[ts] original from disk ' + key);
+        } else {
+          originals.set(key, Memory.readByteArray(page, PAGE));
+          debugNote('[ts] original from live ' + key);
+        }
       } catch (e) {
       }
     }
@@ -243,12 +347,193 @@ PRELUDE = r"""
     }
   }
 
-  function mmapNear(pc, size) {
-    if (mmapFn === null) {
+  var TRAMP_SLOT = 32;
+  var TRAMP_LIMIT = PAGE - TRAMP_SLOT;
+  var TRAMP_MAGIC = 'SCLKTS01';
+
+  function arenaDistance(arena, pc) {
+    var d = ptrNumber(arena.base) - pc;
+    return d < 0 ? -d : d;
+  }
+
+  function writeArenaMagic(arena) {
+    var t = new Uint8Array(TRAMP_SLOT);
+    for (var i = 0; i < 8; i++) {
+      t[i] = TRAMP_MAGIC.charCodeAt(i);
+    }
+    writeU32(t, 8, arena.used);
+    try {
+      Memory.writeByteArray(arena.base.add(PAGE - TRAMP_SLOT), t.buffer);
+    } catch (e) {
+    }
+  }
+
+  function readProcMapsText() {
+    var f = new File('/proc/self/maps', 'r');
+    var out = '';
+    try {
+      while (true) {
+        var chunk = f.readBytes(65536);
+        var u = new Uint8Array(chunk);
+        if (u.length === 0) {
+          break;
+        }
+        var s = '';
+        for (var i = 0; i < u.length; i += 4096) {
+          s += String.fromCharCode.apply(null, u.subarray(i, Math.min(i + 4096, u.length)));
+        }
+        out += s;
+      }
+    } finally {
+      f.close();
+    }
+    return out;
+  }
+
+  // Adopt trampoline arenas left by an earlier agent session in this process.
+  // Frida 16 exposes no unload hook, so pages cannot be freed on detach; instead
+  // a small magic header in the last slot records the high-water mark and the
+  // next session appends after it.  Old trampolines may still be reached by
+  // live shadow pages, so slots are never reused, only appended to.
+  function adoptArenas() {
+    if (trampArenas.length !== 0) {
+      return;
+    }
+    var text = null;
+    try {
+      text = readProcMapsText();
+    } catch (e) {
+      return;
+    }
+    var lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      if (l.indexOf('/memfd:jit-cache') < 0) {
+        continue;
+      }
+      var parts = l.split(/\s+/);
+      if (parts.length < 2 || parts[1].indexOf('xs') < 0) {
+        continue;
+      }
+      var span = parts[0].split('-');
+      var start = parseInt(span[0], 16);
+      var end = parseInt(span[1], 16);
+      if (end - start !== PAGE) {
+        continue;
+      }
+      var base = ptr(start);
+      var magic;
+      try {
+        magic = new Uint8Array(Memory.readByteArray(base.add(PAGE - TRAMP_SLOT), 12));
+      } catch (e) {
+        continue;
+      }
+      var tag = '';
+      for (var k = 0; k < 8; k++) {
+        tag += String.fromCharCode(magic[k]);
+      }
+      if (tag !== TRAMP_MAGIC) {
+        continue;
+      }
+      var used = magic[8] | (magic[9] << 8) | (magic[10] << 16) | (magic[11] << 24);
+      if (used <= 0 || used > TRAMP_LIMIT) {
+        continue;
+      }
+      trampArenas.push({ base: base, used: used });
+      debugNote('[ts] adopted trampoline arena ' + base + ' used=' + used);
+    }
+  }
+
+  function appendArena(arena, bytesFn) {
+    var off = arena.used;
+    if (off + TRAMP_SLOT > TRAMP_LIMIT) {
       return null;
     }
+    var t = bytesFn(ptrNumber(arena.base) + off);
+    if (t === null) {
+      return null;
+    }
+    if (mprotectFn(arena.base, PAGE, PROT_RW) !== 0) {
+      debugNote('[ts] arena mprotect RW failed ' + arena.base);
+      return null;
+    }
+    var ok = true;
+    try {
+      Memory.writeByteArray(arena.base.add(off), t.buffer);
+      arena.used = off + TRAMP_SLOT;
+      writeArenaMagic(arena);
+    } catch (e) {
+      ok = false;
+    }
+    mprotectFn(arena.base, PAGE, PROT_RX);
+    return ok ? arena.base.add(off) : null;
+  }
+
+  /* scllqk-77-stray-fd-sweep: Java.perform() leaves one 4 KB "/memfd:jit-cache" fd open in
+   * the target (measured: fd 158, fstat st_size=4096, no owner ever closes
+   * it).  A detector that readlinks its own fds sees it.  Sweep and close any
+   * jit-cache fd whose file is <= 64 KB: those are our 4 KB arena/closure
+   * pages, while ART's JIT code cache is tens of MB, so it is never touched.
+   * Closing is safe because the mappings keep their own reference. */
+  var sweepFns = null;
+  function sweepStrayMemfdFds() {
+    if (disabled || detaching) return;
+    if (sweepFns === null) {
+      var o = Module.findExportByName(null, 'opendir');
+      var rd = Module.findExportByName(null, 'readdir');
+      var cd = Module.findExportByName(null, 'closedir');
+      var rl = Module.findExportByName(null, 'readlinkat');
+      var fs = Module.findExportByName(null, 'fstat');
+      if (o === null || rd === null || cd === null || rl === null ||
+          fs === null || closeFn === null) return;
+      sweepFns = {
+        opendir: new NativeFunction(o, 'pointer', ['pointer']),
+        readdir: new NativeFunction(rd, 'pointer', ['pointer']),
+        closedir: new NativeFunction(cd, 'int', ['pointer']),
+        readlinkat: new NativeFunction(rl, 'long',
+          ['int', 'pointer', 'pointer', 'ulong']),
+        fstat: new NativeFunction(fs, 'int', ['int', 'pointer'])
+      };
+    }
+    var dir;
+    try { dir = sweepFns.opendir(Memory.allocUtf8String('/proc/self/fd')); }
+    catch (e) { return; }
+    if (dir.isNull()) return;
+    var victims = [];
+    try {
+      var ent;
+      while ((ent = sweepFns.readdir(dir)) !== null && !ent.isNull()) {
+        var name = ent.add(19).readCString();
+        if (name === null || name === '.' || name === '..') continue;
+        var fd = parseInt(name, 10);
+        if (isNaN(fd) || fd < 0) continue;
+        var buf = Memory.alloc(256);
+        var n;
+        try {
+          n = sweepFns.readlinkat(-100,
+            Memory.allocUtf8String('/proc/self/fd/' + name), buf, 255);
+        } catch (e) { continue; }
+        if (n <= 0) continue;
+        var t = buf.readCString(n);
+        if (t.indexOf('/memfd:jit-cache') < 0) continue;
+        var st = Memory.alloc(128);
+        if (sweepFns.fstat(fd, st) !== 0) continue;
+        var size = st.add(48).readU32();  /* bionic arm64: st_size low word */
+        if (size > 0 && size <= 65536) victims.push(fd);
+      }
+    } finally {
+      try { sweepFns.closedir(dir); } catch (e) {}
+    }
+    victims.forEach(function (fd) {
+      try { closeFn(fd); debugNote('[ts] closed stray jit-cache fd ' + fd); }
+      catch (e) {}
+    });
+  }
+
+  function createArena(pc, bytesFn) {
     var pageBase = Math.floor(pc / PAGE) * PAGE;
-    var limit = 0x8000000;
+    var limit = 0x7f00000;
+    var dbgMmapFail = 0, dbgOther = 0;
     for (var d = 0; d <= limit; d += 0x10000) {
       var candidates = [pageBase + d, pageBase - d];
       for (var i = 0; i < candidates.length; i++) {
@@ -256,41 +541,89 @@ PRELUDE = r"""
         if (want < 0x10000) {
           continue;
         }
-        var p = mmapFn(ptr(want), size, PROT_RWX,
-          MAP_PRIVATE | MAP_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+        var t = bytesFn(want);
+        if (t === null) {
+          debugNote('[ts] bytesFn null at ' + ptr(want));
+          return null;
+        }
+        // Anonymous RWX is denied by SELinux (execmem) in app contexts and a
+        // private memfd mapping cannot gain PROT_EXEC after being written
+        // (execmod), but a MAP_SHARED memfd mapped RW, written, then flipped
+        // to PROT_READ|PROT_EXEC is allowed (the ART JIT pattern).
+        var fd = memfdFn(memfdName, 0);
+        if (fd < 0) {
+          debugNote('[ts] memfd failed');
+          return null;
+        }
+        if (ftruncateFn(fd, PAGE) !== 0) {
+          closeFn(fd);
+          dbgOther++;
+          continue;
+        }
+        var p = mmapFn(ptr(want), PAGE, PROT_RW,
+          MAP_SHARED | MAP_FIXED_NOREPLACE, fd, 0);
+        closeFn(fd);
         if (p.isNull() || p.equals(ptr('-1'))) {
+          dbgMmapFail++;
           continue;
         }
         var got = ptrNumber(p);
         if (got !== want) {
           // Kernel ignored MAP_FIXED_NOREPLACE; this address is not safe.
           if (munmapFn !== null) {
-            munmapFn(p, size);
+            munmapFn(p, PAGE);
           }
+          dbgOther++;
           continue;
         }
+        var arena = { base: p, used: TRAMP_SLOT };
+        try {
+          Memory.writeByteArray(p, t.buffer);
+          writeArenaMagic(arena);
+        } catch (e) {
+          if (munmapFn !== null) {
+            munmapFn(p, PAGE);
+          }
+          dbgOther++;
+          continue;
+        }
+        if (mprotectFn(p, PAGE, PROT_RX) !== 0) {
+          debugNote('[ts] mprotect RX failed');
+          if (munmapFn !== null) {
+            munmapFn(p, PAGE);
+          }
+          dbgOther++;
+          continue;
+        }
+        trampArenas.push(arena);
+        trampPages.push(p);
         return p;
       }
     }
+    debugNote('[ts] place exhausted mmapFail=' + dbgMmapFail + ' other=' + dbgOther);
     return null;
   }
 
-  function allocNear(pc) {
-    var p = mmapNear(pc, PAGE);
-    if (p !== null) {
-      return p;
+  function placeTrampoline(pc, bytesFn) {
+    if (mmapFn === null || memfdFn === null || ftruncateFn === null ||
+        closeFn === null || writeFn === null || mprotectFn === null) {
+      debugNote('[ts] place deps mmap=' + (mmapFn !== null) + ' memfd=' + (memfdFn !== null) +
+        ' ftrunc=' + (ftruncateFn !== null) + ' close=' + (closeFn !== null) +
+        ' write=' + (writeFn !== null) + ' mprotect=' + (mprotectFn !== null));
+      return null;
     }
-    // Last resort: Frida's allocator.  It is only usable when it happens to
-    // be within the B range; the caller validates that.
-    try {
-      var raw = Memory.alloc(64);
-      var d = ptrNumber(raw) - pc;
-      if (d >= -0x8000000 && d <= 0x7fffffc) {
-        return raw;
+    adoptArenas();
+    for (var i = 0; i < trampArenas.length; i++) {
+      var a = trampArenas[i];
+      if (arenaDistance(a, pc) > 0x7f00000 - PAGE) {
+        continue;
       }
-    } catch (e) {
+      var slot = appendArena(a, bytesFn);
+      if (slot !== null) {
+        return slot;
+      }
     }
-    return null;
+    return createArena(pc, bytesFn);
   }
 
   function branchTo(pc, target) {
@@ -328,12 +661,11 @@ PRELUDE = r"""
     return ((opc << 30) | 0x18000000 | (2 << 5) | rt) >>> 0;
   }
 
-  function writeTrampoline(tramp, pc, insn, target, size, pageBytes, pageBase) {
+  function buildTrampoline(trampNum, pc, insn, target, size, pageBytes, pageBase) {
     var rt = insn & 31;
-    var trampNum = ptrNumber(tramp);
     var back = branchTo(trampNum + 4, pc + 4);
     if (back === null) {
-      return false;
+      return null;
     }
     var t = new Uint8Array(32);
     writeU32(t, 0, ldrLiteralEncoding(insn, rt));
@@ -342,8 +674,7 @@ PRELUDE = r"""
     for (var i = 0; i < size; i += 4) {
       writeU32(t, 8 + i, readU32(pageBytes, dataOff + i));
     }
-    Memory.writeByteArray(tramp, t.buffer);
-    return true;
+    return t;
   }
 
   function relocateSamePageLdrs(page, pageBytes) {
@@ -359,12 +690,11 @@ PRELUDE = r"""
       if (target < base || target >= base + PAGE) {
         continue;
       }
-      var tramp = allocNear(pc);
+      var tramp = placeTrampoline(pc, function (trampNum) {
+        return buildTrampoline(trampNum, pc, insn, target, size, pageBytes, base);
+      });
       if (tramp === null) {
         debugNote('[ts] no near trampoline for ldr at ' + ptr(pc));
-        return false;
-      }
-      if (!writeTrampoline(tramp, pc, insn, target, size, pageBytes, base)) {
         return false;
       }
       var b = branchTo(pc, ptrNumber(tramp));
@@ -395,10 +725,14 @@ PRELUDE = r"""
     // KPM binds the shadow page to the live page.  Put the live page back to
     // the bytes Frida found before activating the shadow; doing this after
     // PATCH makes KPM mark the new shadow DORMANT (write fault).
+    var mprotect = new NativeFunction(Module.findExportByName(null, "mprotect"), "int",
+        ["pointer","ulong","int"]);
     var orig = originals.get(key);
     if (orig !== undefined) {
       try {
+        mprotect(page, PAGE, 7);  // RWX
         Memory.writeByteArray(page, orig);
+        mprotect(page, PAGE, 5);  // RX
       } catch (e) {
         debugNote('[ts] restore live page before patch failed ' + key);
       }
@@ -408,7 +742,9 @@ PRELUDE = r"""
       console.log('[ts] PATCH failed page=' + key + ' ret=' + r);
       if (orig !== undefined) {
         try {
+          mprotect(page, PAGE, 7);
           Memory.writeByteArray(page, pageBytes.buffer);
+          mprotect(page, PAGE, 5);
         } catch (e) {
         }
       }
@@ -680,6 +1016,18 @@ PRELUDE = r"""
         }
         active.clear();
         dirty.clear();
+        // Free the memfd trampoline pages too: they are executable mappings
+        // named /memfd:jit-cache and would otherwise survive detach, both
+        // leaking address space and showing up as residual exec mappings.
+        try {
+          for (var i = 0; i < trampPages.length; i++) {
+            if (munmapFn !== null) {
+              munmapFn(trampPages[i], PAGE);
+            }
+          }
+        } catch (e) {
+        }
+        trampPages = [];
       }
       // Frida's detachAll can trigger a late flush after restoring the live
       // page; release once now and once after it settles so the shadow page
@@ -717,6 +1065,139 @@ PRELUDE = r"""
   globalThis.Interceptor = interceptorWrapper;
   globalThis.Memory = memoryWrapper;
   debugNote('[ts] patch wrapper installed');
+
+  // Periodic scan for pages patched AFTER the initial C-layer scan (e.g.
+  // Java bridge rewrites libdl text during Java.perform()).  The C layer's
+  // g_timeout_add never fired because the GLib main loop is not running in
+  // the agent, so we re-scan from the JS event loop which IS reliable.
+  // Verified manually: prctl(PATCH) on libdl text page -> ndiff 8->0, no
+  // crash, app survives 20s of dlopen pressure.
+  try {
+    setInterval(function () {
+      if (disabled || detaching) return;
+      try { sweepStrayMemfdFds(); } catch (e) {}
+      try {
+        Process.enumerateModules().forEach(function (m) {
+          if (!/(^|\/)(lib(art|dvm|c|dl)\.so|linker(64)?)$/.test(m.path)) return;
+          var ranges;
+          try { ranges = m.enumerateRanges('r-x'); }
+          catch (e) { return; }
+          ranges.forEach(function (r) {
+            var page = r.base;
+            var key = page.toString();
+            var pageBytes;
+            try { pageBytes = new Uint8Array(Memory.readByteArray(page, PAGE)); }
+            catch (e) { return; }
+            // Fast path: compare against the cached original bytes.  Only a
+            // page that changed since we last looked needs file I/O.
+            var known = originals.get(key);
+            if (known !== undefined) {
+              var k = new Uint8Array(known);
+              var same = true;
+              for (var i = 0; i < PAGE; i++) {
+                if (k[i] !== pageBytes[i]) { same = false; break; }
+              }
+              if (same) return;
+            }
+            var off = null;
+            try { off = page.sub(m.base).toInt32(); }
+            catch (e) { off = null; }
+            if (off === null || off < 0) { return; }
+            var diskBytes;
+            try {
+              var f = new File(m.path, 'rb');
+              f.seek(off);
+              var dr = f.readBytes(PAGE);
+              f.close();
+              if (dr === null || dr.byteLength !== PAGE) { return; }
+              diskBytes = new Uint8Array(dr);
+            } catch (e) { return; }
+            var sameAsDisk = true;
+            for (var j = 0; j < PAGE; j++) {
+              if (diskBytes[j] !== pageBytes[j]) { sameAsDisk = false; break; }
+            }
+            if (sameAsDisk) {
+              try { originals.set(key, pageBytes.buffer); } catch (e) {}
+              return;
+            }
+            // Live page is patched and no longer matches the shadow source:
+            // release the stale shadow, then re-shadow the new content.
+            if (active.has(key)) {
+              try { releasePage(page); } catch (e) {}
+              active.delete(key);
+            }
+            try { originals.set(key, diskBytes.buffer); } catch (e) {}
+            try { patchPage(page); } catch (e) { debugNote('[ts-scan] patchPage failed: ' + e); }
+          });
+        });
+      } catch (e) { debugNote('[ts-scan] enumerate failed: ' + e); }
+    }, 2000);
+    debugNote('[ts] periodic scan installed (2000ms)');
+    try { sweepStrayMemfdFds(); } catch (e) {}
+  } catch (e) {
+    debugNote('[ts] setInterval unavailable: ' + e.message);
+  }
+
+  // AOT Java code (.oat) is patched by frida-java-bridge from the C layer, so
+  // neither Memory.patchCode nor the Interceptor wrapper sees it.  The only
+  // reliable tell is the inline hook it installs at each ArtMethod entry:
+  //   ldr x16, #8 ; br x16 ; .quad trampoline
+  // i.e. the 8-byte sequence below.  Scan for it and shadow the hit pages.
+  var OAT_HOOK_SIG = '50 00 00 58 00 02 1F D6';
+  var oatPages = new Set();
+
+  function scanOatHooks() {
+    var mods;
+    try {
+      mods = Process.enumerateModules();
+    } catch (e) {
+      return;
+    }
+    for (var i = 0; i < mods.length; i++) {
+      var m = mods[i];
+      if (!/\.oat$/.test(m.path)) {
+        continue;
+      }
+      var ranges;
+      try {
+        ranges = m.enumerateRanges('r-x');
+      } catch (e) {
+        continue;
+      }
+      for (var j = 0; j < ranges.length; j++) {
+        var r = ranges[j];
+        var hits;
+        try {
+          hits = Memory.scanSync(r.base, r.size, OAT_HOOK_SIG);
+        } catch (e) {
+          continue;
+        }
+        for (var k = 0; k < hits.length; k++) {
+          var page = pageOf(hits[k].address);
+          var key = page.toString();
+          if (active.has(key)) {
+            continue;
+          }
+          rememberOriginal(page);
+          if (pageIsOriginal(page)) {
+            // Already clean (e.g. hook removed); nothing to hide.
+            continue;
+          }
+          debugNote('[ts-oat] hook page ' + key + ' -> shadow');
+          patchPage(page);
+        }
+      }
+    }
+  }
+
+  try {
+    setInterval(function () {
+      if (disabled || detaching) return;
+      try { scanOatHooks(); } catch (e) { debugNote('[ts-oat] scan failed: ' + e); }
+    }, 2000);
+    debugNote('[ts] oat hook scan installed (2000ms)');
+  } catch (e) {
+  }
 
   try {
     installLinkerEnumFilter();

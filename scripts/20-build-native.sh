@@ -77,6 +77,16 @@ print("==> releng linker 检测补丁已应用（collect2 视为 gnu-ld）")
 PY
 fi
 
+# ---------- 警告压制（仅上游已知无害类型，不改源码） ----------
+# -Wformat: 18 处 guint64/gulong 格式串不匹配，只影响日志文本
+# -Wunused-*: 上游保留的未用函数/变量（含 our 55/56 关掉后的 replacement）
+# -Wint-conversion: GumAddress(guint64) <-> gpointer，上游跨平台惯用写法
+# -Wsign-compare: 上游 gsize/gint 混比
+# Vala 的 unhandled error / never used 来自上游 .vala，用 valac 的开关压制。
+# 我们自己的 patch（62/66/67）已单独修掉真实警告（munmap 隐式声明等）。
+export CFLAGS="${CFLAGS:-} -Wno-format -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-int-conversion -Wno-sign-compare -Wno-format-nonliteral"
+export VALAFLAGS="${VALAFLAGS:-} --disable-warnings"
+
 # ---------- configure（幂等） ----------
 if [ ! -f build/build.ninja ]; then
     echo "==> configure --build=linux-x86_64 --host=$TARGET_HOST"

@@ -1,0 +1,20 @@
+fix(05): memfd leak on detach + map_files name exposure
+
+Measured on 192.168.2.121 / com.oneplus.calculator:
+- map_files shows /memfd:qvhhqbwp (code pages) and /memfd:<identity> (agent
+  .so) even though maps is filtered by proccloak; the app itself can read
+  /proc/self/map_files (172 entries, no root needed).
+- every attach/detach leaks 5 memfd mappings (4 code batches of 4KB+28KB and
+  one 4KB thunk page); pagemap present=1, so they are real, not ghost VMAs.
+
+Fixes:
+- 62/66: name the memfd "jit-cache" so the map_files entry is
+  indistinguishable from ART's own /memfd:jit-cache regions.
+- 62/66: track every memfd mapping and munmap it from a destructor, which
+  runs on dlclose(agent .so) at detach (55 has already reverted its hooks).
+- 67 (new): frida-helper-backend.vala names the agent .so memfd "jit-cache"
+  instead of the identity word, so its 10-14MB mapping is not a giveaway.
+
+Unverified until device run: detach must stay crash-free with the destructor
+in the unload path, and map_files must show only jit-cache entries after
+repeated attach/detach.

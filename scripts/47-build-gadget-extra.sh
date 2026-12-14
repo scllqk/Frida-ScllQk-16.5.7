@@ -53,6 +53,11 @@ python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
 python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
 python3 scripts/54-restore-art-flags.py src/frida-mod
 python3 scripts/54-restore-art-flags.py src/frida-mod --check
+# 55 (signal filter) depends on 73's gum_interceptor_is_quiescent(). This tree is
+# rebuilt from scratch above, so 73 must be replayed here too or the gadget link
+# fails with an undefined symbol.
+python3 scripts/73-quiescent-api.py src/frida-mod
+python3 scripts/73-quiescent-api.py src/frida-mod --check
 python3 scripts/55-signal-filter.py src/frida-mod
 make -C src/frida-mod/build -j"$(nproc)"
 
