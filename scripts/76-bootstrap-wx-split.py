@@ -186,7 +186,7 @@ public async void remap_anon_memory (uint64 mmap_impl, uint64 address, size_t si
 	if (res.status != COMPLETED)
 		throw new Error.NOT_SUPPORTED ("Unexpected crash while trying to re-map anonymous memory");
 	if (res.return_value != address)
-		throw new Error.NOT_SUPPORTED ("anon remap failed: want=0x%lx got=0x%lx len=%lu prot=%d".printf ((ulong) address, (ulong) res.return_value, (ulong) size, prot));
+		throw new Error.NOT_SUPPORTED ("anon remap failed: want=0x%%lx got=0x%%lx len=%%lu prot=%%d".printf ((ulong) address, (ulong) res.return_value, (ulong) size, prot));
 }
 
 public async void protect_memory (uint64 mprotect_impl, uint64 address, size_t size, int prot,
@@ -200,7 +200,7 @@ public async void protect_memory (uint64 mprotect_impl, uint64 address, size_t s
 	if (res.status != COMPLETED)
 		throw new Error.NOT_SUPPORTED ("Unexpected crash while calling mprotect");
 	if ((int) res.return_value != 0)
-		throw new Error.NOT_SUPPORTED ("mprotect failed: %ld".printf ((long) res.return_value));
+		throw new Error.NOT_SUPPORTED ("mprotect failed: %%ld".printf ((long) res.return_value));
 }
 
 """ % MARK)
