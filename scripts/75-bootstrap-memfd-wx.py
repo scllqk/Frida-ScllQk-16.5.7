@@ -230,7 +230,7 @@ def main():
         L(3, "if (res.status != COMPLETED)"),
         L(4, 'throw new Error.NOT_SUPPORTED ("Unexpected crash while trying to change memory protection");'),
         L(3, "if (res.return_value != address)"),
-        L(4, 'throw new Error.NOT_SUPPORTED ("remap failed: want=0x%lx got=0x%lx len=%lu fd=%lu prot=%d".printf (address, res.return_value, size, fd, prot));'),
+        L(4, 'throw new Error.NOT_SUPPORTED ("remap failed: want=0x%lx got=0x%lx len=%lu fd=%lu prot=%d".printf ((ulong) address, (ulong) res.return_value, (ulong) size, (ulong) fd, prot));'),
         L(2, "}"),
     ])
 

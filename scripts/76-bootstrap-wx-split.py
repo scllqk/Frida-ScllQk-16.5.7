@@ -179,8 +179,8 @@ public async void remap_anon_memory (uint64 mmap_impl, uint64 address, size_t si
 		.add_argument (address)
 		.add_argument (size)
 		.add_argument (prot)
-		.add_argument (Posix.MAP_PRIVATE | Posix.MAP_ANONYMOUS | Posix.MAP_FIXED)
-		.add_argument (uint64.MAX)
+		.add_argument (Posix.MAP_PRIVATE | MAP_ANONYMOUS | Posix.MAP_FIXED)
+		.add_argument (~0)
 		.add_argument (0);
 	RemoteCallResult res = yield builder.build (this).execute (cancellable);
 	if (res.status != COMPLETED)
