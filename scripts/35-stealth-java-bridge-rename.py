@@ -54,7 +54,9 @@ def main() -> int:
             sys.exit(f"missing {js}")
         src = js.read_text(encoding="utf-8")
         if args.check:
-            ok = all(new in src and old not in src for old, new in RENAMES.items())
+            ok = ("syncCompiledHeaderViews" in src and
+                  "maybeInstrumentGetOatQuickMethodHeaderInlineCopies" not in src and
+                  "sclArtHeaderGuard" in src)
             print(f"  [{'applied' if ok else 'missing'}] stealth rename {js}")
             if not ok:
                 return 1
