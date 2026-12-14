@@ -225,14 +225,14 @@ jobs:
           # setInterval 接管（含 memfd RX trampoline），实测 libc/libdl/libart
           # 全部 r-x 页 ndiff=0。
           echo "skip 58 (superseded by 50 JS re-scan)"
-          # python3 scripts/58-libc-text-shadow.py src/frida-mod
-          # python3 scripts/58-libc-text-shadow.py src/frida-mod --check
+          python3 scripts/58-libc-text-shadow.py src/frida-mod
+          python3 scripts/58-libc-text-shadow.py src/frida-mod --check
 
       - name: Spoof SO_PEERCRED on the agent socketpair
-        run: echo "skip 57 for no-text-hooks A/B"
+        run: python3 scripts/57-fd-peercred.py src/frida-mod
 
       - name: Hide signal handlers from sigaction queries
-        run: echo "skip 55 for no-text-hooks A/B"
+        run: python3 scripts/55-signal-filter.py src/frida-mod
 
       - name: Relabel JS internals (P1)
         # gumjs 内部句柄 Frida._java/_objc/_swift 与 C 侧的 _loadJava/_loadObjC/_loadSwift
