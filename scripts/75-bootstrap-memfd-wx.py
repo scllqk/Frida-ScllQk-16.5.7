@@ -201,6 +201,15 @@ def main():
         L(3, "yield builder.build (this).execute (cancellable);"),
         L(2, "}"),
         "",
+        L(2, "public async void unmap_memory (uint64 munmap_impl, uint64 address, size_t size,"),
+        L(4, "Cancellable? cancellable) throws Error, IOError {"),
+        L(3, "var builder = new BQvppnxs (munmap_impl, saved_regs);"),
+        L(3, "builder"),
+        L(4, ".add_argument (address)"),
+        L(4, ".add_argument (size);"),
+        L(3, "yield builder.build (this).execute (cancellable);"),
+        L(2, "}"),
+        "",
         L(2, "/* Switch protection by re-mapping the same file range in place."),
         L(2, " * mprotect() must not be used: adding PROT_EXEC to a file mapping is"),
         L(2, " * checked against SELinux execmod, which Android neverallows."),
@@ -221,11 +230,15 @@ def main():
         L(3, "if (res.status != COMPLETED)"),
         L(4, 'throw new Error.NOT_SUPPORTED ("Unexpected crash while trying to change memory protection");'),
         L(3, "if (res.return_value != address)"),
-        L(4, 'throw new Error.NOT_SUPPORTED ("Unexpected failure while trying to change memory protection");'),
+        L(4, 'throw new Error.NOT_SUPPORTED ("remap failed: want=0x%lx got=0x%lx len=%lu fd=%lu prot=%d".printf (address, res.return_value, size, fd, prot));'),
         L(2, "}"),
     ])
 
-    sub(alloc_block.split("\n" + L(2, "/* " + MARK))[0], alloc_block, "alloc-and-remap")
+    old_alloc = (L(3, 'if (res.return_value == MAP_FAILED)')
+                 + L(4, 'throw new Error.NOT_SUPPORTED ("Unexpected failure while trying to allocate memory");')
+                 + L(3, 'return res.return_value;')
+                 + L(2, '}'))
+    sub(old_alloc, alloc_block, "alloc-and-remap")
 
     # ------------------------------------------------------------------
     # 3) bootstrap(): memfd 区，代码页只在执行期间 RX
@@ -253,6 +266,8 @@ def main():
         + L(6, "allocation_base = yield allocate_memory_memfd (remote_memfd_create, remote_ftruncate,")
         + L(7, "remote_mmap, remote_close, allocation_size, fd_holder, cancellable);")
         + L(6, "memfd_fd = fd_holder[0];")
+        + L(6, "if (memfd_fd == 0)")
+        + L(7, 'throw new Error.NOT_SUPPORTED ("memfd fd was not propagated");')
         + L(6, "memfd_backed = true;")
         + L(5, "} catch (GLib.Error e) {")
         + L(6, "allocation_base = 0;")
@@ -295,18 +310,38 @@ def main():
     )
 
     sub(
-        L(3, "return result;") + L(2, "}") + ""
+        L(3, "return result;") + L(2, "}") + "\n"
         + L(2, "[NoReturn]")
-        + L(2, "private static void throw_bootstrap_error"),
+        + T * 2 + "private static void throw_bootstrap_error",
         L(3, "result.memfd_backed = memfd_backed;")
         + L(3, "result.memfd_fd = memfd_fd;")
-        + ""
+        + "\n"
         + L(3, "return result;")
         + L(2, "}")
         + ""
         + L(2, "[NoReturn]")
-        + L(2, "private static void throw_bootstrap_error"),
+        + T * 2 + "private static void throw_bootstrap_error",
         "bootstrap-return",
+    )
+
+    # ------------------------------------------------------------------
+    # 3b) 探测该域能否把 memfd 映射成可执行；不能就退回匿名 RWX
+    # ------------------------------------------------------------------
+    sub(
+        L(3, "result.allocated_stack.stack_base = (void *) (allocation_base + allocation_size - stack_size);"),
+        L(3, "if (memfd_backed) {")
+        + L(4, "try {")
+        + L(5, "yield remap_memory (remote_mmap, allocation_base, 4096,")
+        + L(6, "Posix.PROT_READ | Posix.PROT_EXEC, memfd_fd, 0, cancellable);")
+        + L(5, "yield remap_memory (remote_mmap, allocation_base, 4096,")
+        + L(6, "Posix.PROT_READ | Posix.PROT_WRITE, memfd_fd, 0, cancellable);")
+        + L(4, "} catch (GLib.Error e) {")
+        + L(5, 'throw new Error.NOT_SUPPORTED ("exec-probe: base=0x%lx size=%lu fd=%lu probe=%s".printf ((ulong) allocation_base, (ulong) allocation_size, (ulong) memfd_fd, e.message));')
+        + L(4, "}")
+        + L(3, "}")
+        + ""
+        + L(3, "result.allocated_stack.stack_base = (void *) (allocation_base + allocation_size - stack_size);"),
+        "bootstrap-exec-probe",
     )
 
     # ------------------------------------------------------------------
@@ -314,7 +349,7 @@ def main():
     # ------------------------------------------------------------------
     sub(
         L(4, "write_memory_string (loader_base + loader_layout.fallback_address_offset, fallback_address);")
-        + ""
+        + "\n"
         + L(4, "return yield launch_loader (FROM_SCRATCH, spec, bootstrap_result, null, fallback_address, loader_layout,"),
         L(4, "write_memory_string (loader_base + loader_layout.fallback_address_offset, fallback_address);")
         + ""
@@ -324,7 +359,7 @@ def main():
         + L(5, "yield close_memory_file ((uintptr) bootstrap_result.libc.close, bootstrap_result.memfd_fd,")
         + L(6, "cancellable);")
         + L(4, "}")
-        + ""
+        + "\n"
         + L(4, "return yield launch_loader (FROM_SCRATCH, spec, bootstrap_result, null, fallback_address, loader_layout,"),
         "inject-rx",
     )
