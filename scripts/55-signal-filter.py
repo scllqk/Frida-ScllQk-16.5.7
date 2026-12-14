@@ -23,19 +23,14 @@ static GumInterceptor *agent_signal_interceptor = NULL;
 static gboolean agent_signal_unsafe_to_unload = FALSE;
 static gpointer agent_signal_sigaction = NULL;
 static gpointer agent_signal_original = NULL;
-static gpointer agent_signal_sigaction_libc = NULL;
-static gpointer agent_signal_original_libc = NULL;
 static gboolean agent_signal_installed = FALSE;
 
 static int
 agent_signal_sigaction_replacement (int signum, const struct sigaction *act,
     struct sigaction *oldact, gpointer user_data)
 {
-  gpointer *original_slot = (gpointer *) user_data;
   int (*real_sigaction) (int, const struct sigaction *, struct sigaction *) =
-      (original_slot != NULL)
-          ? (int (*) (int, const struct sigaction *, struct sigaction *)) *original_slot
-          : (int (*) (int, const struct sigaction *, struct sigaction *)) agent_signal_original;
+      (int (*) (int, const struct sigaction *, struct sigaction *)) agent_signal_original;
 
   (void) user_data;
 
@@ -61,7 +56,6 @@ agent_signal_filter_install (void)
 {
 #ifdef __linux__
   gpointer target;
-  gpointer libc_target;
 
   if (agent_signal_installed)
     return;
@@ -73,20 +67,8 @@ agent_signal_filter_install (void)
   agent_signal_sigaction = target;
   agent_signal_interceptor = gum_interceptor_obtain ();
   gum_interceptor_replace (agent_signal_interceptor, target,
-      agent_signal_sigaction_replacement, &agent_signal_original, &agent_signal_original);
+      agent_signal_sigaction_replacement, NULL, &agent_signal_original);
   gum_interceptor_flush (agent_signal_interceptor);
-
-  /* A detector can bypass the resolved PLT symbol by dlsym()ing libc.so
-   * directly. Hook that copy too, unless it is the same address. */
-  libc_target = gum_module_find_export_by_name ("libc.so", "sigaction");
-  if (libc_target != NULL && libc_target != target)
-  {
-    agent_signal_sigaction_libc = libc_target;
-    gum_interceptor_replace (agent_signal_interceptor, libc_target,
-        agent_signal_sigaction_replacement, &agent_signal_original_libc,
-        &agent_signal_original_libc);
-    gum_interceptor_flush (agent_signal_interceptor);
-  }
   agent_signal_installed = TRUE;
 #endif
 }
@@ -103,41 +85,37 @@ agent_signal_filter_remove (void)
 #ifdef __linux__
   if (!agent_signal_installed)
     return;
-  if (agent_signal_interceptor != NULL)
+  if (agent_signal_interceptor != NULL && agent_signal_sigaction != NULL)
   {
-    gpointer targets[2];
-    guint count = 0, i;
-    if (agent_signal_sigaction != NULL)
-      targets[count++] = agent_signal_sigaction;
-    if (agent_signal_sigaction_libc != NULL &&
-        agent_signal_sigaction_libc != agent_signal_sigaction)
-      targets[count++] = agent_signal_sigaction_libc;
-    for (i = 0; i < count; i++)
+    /* scllqk-73-quiescent-drain: order matters.
+     * (1) Give threads that already branched into the trampoline time to reach
+     *     begin_invocation, where the usage counter is taken. */
+    g_usleep (2000);
+    /* (2) Wait until no thread holds an active invocation. A thread that has
+     *     already read the old replacement_function pointer keeps the counter
+     *     above zero until it leaves, so this removes precisely that window. */
+    guint waited = 0;
+    while (!gum_interceptor_is_quiescent (agent_signal_interceptor,
+        agent_signal_sigaction) && waited < 5000)
     {
-      gpointer target = targets[i];
-      /* scllqk-73-quiescent-drain: order matters.
-       * (1) Give threads that already branched into the trampoline time to reach
-       *     begin_invocation, where the usage counter is taken. */
-      g_usleep (2000);
-      /* (2) Wait until no thread holds an active invocation. */
-      guint waited = 0;
-      while (!gum_interceptor_is_quiescent (agent_signal_interceptor,
-                 target) && waited < 5000)
-      {
-        g_usleep (1000);
-        waited++;
-      }
-      if (waited >= 5000)
-        agent_signal_unsafe_to_unload = TRUE;
-      gum_interceptor_revert (agent_signal_interceptor, target);
-      g_usleep (2000);
+      g_usleep (1000);
+      waited++;
     }
+    /* Timed out: a thread is still inside the trampoline (e.g. a GC thread
+     * parked in the hook). Unmapping the agent now would crash it, so record
+     * that unloading is unsafe; perform_unload() then keeps the agent resident
+     * instead of dlclose()ing it. Rare, but never a crash. */
+    if (waited >= 5000)
+      agent_signal_unsafe_to_unload = TRUE;
+    /* (3) Revert: arrivals after this read replacement_function == NULL and
+     *     fall back to on_invoke_trampoline instead of agent code. */
+    gum_interceptor_revert (agent_signal_interceptor, agent_signal_sigaction);
+    /* (4) Cover the last-arrival window: a thread that already latched the old
+     *     next_hop but had not branched yet. */
+    g_usleep (2000);
   }
   agent_signal_interceptor = NULL;
   agent_signal_sigaction = NULL;
-  agent_signal_sigaction_libc = NULL;
-  agent_signal_original = NULL;
-  agent_signal_original_libc = NULL;
   agent_signal_installed = FALSE;
 #endif
 }
