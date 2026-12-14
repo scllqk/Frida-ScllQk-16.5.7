@@ -278,8 +278,23 @@ jobs:
       - name: Build embedded Zymbiote payload
         run: bash scripts/53-build-zymbiote.sh
 
+      - name: Memfd-backed helper bootstrap (75 + 76 W^X split)
+        run: |
+          # 75 放在最后一个源码补丁：越晚打越不会干扰前面按锚点定位的补丁
+          python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod
+          python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod --check
+          # 76：真机上 memfd PROT_EXEC 会被拒，补一条匿名 RW + mprotect W^X 路径
+          python3 scripts/76-bootstrap-wx-split.py src/frida-mod
+          python3 scripts/76-bootstrap-wx-split.py src/frida-mod --check
+
       - name: Build (native)
         run: bash scripts/20-build-native.sh "${{ inputs.target_host || 'android-arm64' }}"
+
+      - name: libffi closure pool memfd-backed (74) + relink
+        run: |
+          # 20 deploy deps/sdk-android-{arm64,arm}/lib/libffi.a；74 之后必须重链接
+          bash scripts/74-libffi-memfd-wx.sh
+          bash scripts/90-build-make.sh
 
       - name: Java/ObjC layer feature cleanup + incremental rebuild
         run: |
