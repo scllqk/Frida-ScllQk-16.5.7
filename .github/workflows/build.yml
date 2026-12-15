@@ -312,13 +312,17 @@ jobs:
           python3 - <<'PY'
           import pathlib, re, sys
           p = pathlib.Path('src/frida-mod/build/build.ninja')
-          s = p.read_text()
+          lines = p.read_text().splitlines(keepends=True)
           pat = r'(?<![\w/])(/[^\s:]*?/lib/libffi\.a)(?![\w])'
-          s2, n = re.subn(pat, r'-Wl,--whole-archive \1 -Wl,--no-whole-archive', s)
+          n = 0
+          for i, line in enumerate(lines):
+              if line.startswith('  LINK_LIBRARIES = '):
+                  lines[i], k = re.subn(pat, r'-Wl,--whole-archive \1 -Wl,--no-whole-archive', line)
+                  n += k
           if n < 1:
-              sys.exit('build.ninja: no libffi.a link entry to wrap')
-          p.write_text(s2)
-          print(f'wrapped {n} libffi.a link entries with --whole-archive')
+              sys.exit('build.ninja: no LINK_LIBRARIES libffi.a entry to wrap')
+          p.write_text(''.join(lines))
+          print(f'wrapped {n} LINK_LIBRARIES libffi.a entries with --whole-archive')
           PY
           bash scripts/90-build-make.sh
 
