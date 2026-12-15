@@ -57,6 +57,7 @@ static char scl_target_paths[SCL_MAX_PAGES][256];
 static unsigned int scl_target_count = 0;
 static gboolean scl_shadow_installed = FALSE;
 static gboolean scl_skip_shadow = TRUE;
+static gboolean scl_kpm_ready = FALSE;
 
 static gboolean
 scl_text_shadow_target (const char * name)
@@ -232,6 +233,8 @@ agent_libc_text_shadow_install (void)
   if (scl_shadow_installed)
     return;
   scl_skip_shadow = scl_libc_is_preloaded_slow ();
+  scl_kpm_ready = syscall (SYS_prctl, SCL_WX_GET_TLB_MODE,
+      0UL, 0UL, 0UL, 0UL) >= 0;
   scl_shadow_installed = TRUE;
   agent_libc_text_shadow_scan ();
 }
@@ -240,16 +243,17 @@ agent_libc_text_shadow_install (void)
 /* Rebuild the shadow for ONE page right after Gum commits an inline hook.
  * The install-time scan records every executable target page, so this runs
  * without fopen/sscanf/malloc while Gum holds its lock and may have other
- * threads suspended.  Releasing an existing shadow first keeps all same-page
- * hooks in the new shadow and avoids double-PATCH. */
+ * threads suspended.  Do NOT release first: wxshadow already refreshes a
+ * dormant shadow page on the next PATCH (refresh_dormant_shadow_page), so an
+ * extra RELEASE only doubles page-table work on the spawn hot path. */
 void
 agent_libc_text_shadow_refresh_page (unsigned long page)
 {
-  unsigned int i, j;
+  unsigned int i;
 
   if (getpagesize () != (int) SCL_PAGE || scl_libc_is_preloaded ())
     return;
-  if (syscall (SYS_prctl, SCL_WX_GET_TLB_MODE, 0UL, 0UL, 0UL, 0UL) < 0)
+  if (!scl_kpm_ready)
     return;
   if (!scl_shadow_installed)
     return;
@@ -259,17 +263,6 @@ agent_libc_text_shadow_refresh_page (unsigned long page)
       if (scl_target_pages[i] != page)
         continue;
 
-      (void) syscall (SYS_prctl, SCL_WX_RELEASE, 0UL, page, 0UL, 0UL);
-      for (j = 0; j < scl_shadow_page_count; j++)
-        {
-          if (scl_shadow_pages[j] == page)
-            {
-              scl_shadow_pages[j] =
-                  scl_shadow_pages[scl_shadow_page_count - 1];
-              scl_shadow_page_count--;
-              break;
-            }
-        }
       scl_libc_shadow_page (page, scl_target_offsets[i],
           scl_target_paths[i]);
       return;
@@ -331,7 +324,8 @@ def main() -> int:
     v = vala.read_text(encoding="utf-8")
 
     if args.check:
-        ok_c = MARK in c and "scllqk-interceptor-commit-shadow-helper" in c
+        ok_c = (MARK in c and "scllqk-interceptor-commit-shadow-helper" in c and
+                "scl_kpm_ready" in c)
         ok_v = MARK in v and "install_libc_text_shadow ();" in v
         print(f"  [{'applied' if ok_c else 'missing'}] agent libc text-shadow C")
         print(f"  [{'applied' if ok_v else 'missing'}] agent libc text-shadow call")
