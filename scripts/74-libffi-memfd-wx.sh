@@ -239,11 +239,17 @@ else:
         t = t.replace(old, new)
 
     tsub(
+        "#include <fficonfig.h>\n\n#ifdef FFI_EXEC_STATIC_TRAMP\n",
+        "#include <fficonfig.h>\n\n"
+        "const char scllqk_trampoline_memfd_marker[] = \"scllqk-tramp-memfd\";\n\n"
+        "#ifdef FFI_EXEC_STATIC_TRAMP\n",
+        "tramp-marker",
+    )
+    tsub(
         "#ifdef __linux__\n#include <linux/limits.h>\n#include <linux/types.h>\n#endif\n",
         "#ifdef __linux__\n#include <linux/limits.h>\n#include <linux/types.h>\n"
         "#include <sys/syscall.h>\n#ifndef MFD_CLOEXEC\n"
-        "# define MFD_CLOEXEC 0x0001U\n#endif\n#endif\n\n"
-        "const char scllqk_trampoline_memfd_marker[] = \"scllqk-tramp-memfd\";\n",
+        "# define MFD_CLOEXEC 0x0001U\n#endif\n#endif\n",
         "tramp-includes",
     )
     tsub(
@@ -404,7 +410,7 @@ for arch in arm64 arm; do
   "${MESON[@]}" setup "$BUILD_ROOT-$arch" "$SRC" \
     --cross-file="$WORK/cross-$arch.txt" \
     --buildtype=release --default-library=static \
-    -Dexe_static_tramp=false -Dtests=false -Ddoc=false \
+    -Dexe_static_tramp=true -Dtests=false -Ddoc=false \
     -Dffi-build-versioned=false >/dev/null
   ninja -C "$BUILD_ROOT-$arch" >/dev/null
   a="$BUILD_ROOT-$arch/src/libffi.a"
