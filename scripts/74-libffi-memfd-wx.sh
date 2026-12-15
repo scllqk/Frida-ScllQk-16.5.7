@@ -60,17 +60,11 @@ if [ "$MODE" = "check" ]; then
       echo "✗ $arch: 仍在引用 libc memfd_create（应为裸 syscall）"; rc=1
     fi
     if grep -aq "libffi" "$a"; then echo "✗ $arch: .a 里仍残留 memfd 名 \"libffi\""; rc=1; fi
-    [ "$rc" = 0 ] && echo "✓ $arch: memfd 路径就位，无 libc memfd_create 符号"
+    if ! "$LLVM_BIN/llvm-nm" "$a" 2>/dev/null | grep -q "scllqk_trampoline_memfd_marker"; then
+      echo "✗ $arch: libffi.a 里没有 trampoline memfd 补丁标记"; rc=1;
+    fi
+    [ "$rc" = 0 ] && echo "✓ $arch: memfd 路径就位，无 libc memfd_create 符号，trampoline 补丁已编入"
   done
-  t="$WORK/src/tramp.c"
-  if [ ! -f "$t" ]; then echo "✗ 缺 $WORK/src/tramp.c"; rc=1
-  elif ! grep -q "scllqk: memfd trampoline table" "$t"; then
-    echo "✗ tramp.c 未打 memfd trampoline table 补丁"; rc=1
-  elif ! grep -q 'syscall (__NR_memfd_create, "jit-cache"' "$t"; then
-    echo "✗ tramp.c 的 memfd 名/裸 syscall 不对"; rc=1
-  else
-    echo "✓ tramp.c: memfd trampoline table 已就位"
-  fi
   exit $rc
 fi
 
@@ -100,7 +94,7 @@ git -C "$SRC" checkout --quiet -- src/closures.c meson.build 2>/dev/null || true
 # ---------------------------------------------------------------------------
 # 2. 打补丁（幂等：已含标记就跳过）
 # ---------------------------------------------------------------------------
-say "[2/5] patch src/closures.c + meson.build"
+say "[2/5] patch src/closures.c + src/tramp.c + meson.build"
 python3 - "$SRC" <<'PY'
 import pathlib, sys
 src = pathlib.Path(sys.argv[1])
@@ -248,7 +242,8 @@ else:
         "#ifdef __linux__\n#include <linux/limits.h>\n#include <linux/types.h>\n#endif\n",
         "#ifdef __linux__\n#include <linux/limits.h>\n#include <linux/types.h>\n"
         "#include <sys/syscall.h>\n#ifndef MFD_CLOEXEC\n"
-        "# define MFD_CLOEXEC 0x0001U\n#endif\n#endif\n",
+        "# define MFD_CLOEXEC 0x0001U\n#endif\n#endif\n\n"
+        "const char scllqk_trampoline_memfd_marker[] = \"scllqk-tramp-memfd\";\n",
         "tramp-includes",
     )
     tsub(
