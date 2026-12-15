@@ -236,7 +236,8 @@ else:
     tsub(
         "#include <fficonfig.h>\n\n#ifdef FFI_EXEC_STATIC_TRAMP\n",
         "#include <fficonfig.h>\n\n"
-        "const char scllqk_trampoline_memfd_marker[] = \"scllqk-tramp-memfd\";\n\n",
+        "const char scllqk_trampoline_memfd_marker[] = \"scllqk-tramp-memfd\";\n\n"
+        "#ifdef FFI_EXEC_STATIC_TRAMP\n",
         "tramp-marker",
     )
     tsub(
