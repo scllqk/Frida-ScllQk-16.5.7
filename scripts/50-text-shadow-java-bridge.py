@@ -7,7 +7,7 @@
 `scllqk-agent.so` / gadget 实际使用的是构建期 npm 包 `frida-java-bridge`。
 本脚本在 `lib/android.js` 末尾注入一个自包含包装器，统一拦截：
 
-  * Interceptor.attach / Interceptor.replace  (libart 函数 hook)
+  * Interceptor.attach / Interceptor.replace  (libart/libc 函数 hook，写入后自动 flushDirty)
   * Interceptor.flush                        (补丁真正落盘后)
   * Memory.patchCode                         (bridge 直接写 libart 的路径)
 
@@ -977,6 +977,11 @@ PRELUDE = r"""
         throw e;
       }
       addPc(addr);
+      /* scllqk-flush-on-interceptor-commit */
+      // Frida auto-commits the inline hook at transaction end; the wrapper
+      // must flush here or a script that never calls Interceptor.flush()
+      // leaves the patched .text page unshadowed and externally readable.
+      flushDirty();
       return result;
     },
     replace: function (target, replacement, data) {
@@ -995,6 +1000,8 @@ PRELUDE = r"""
         throw e;
       }
       addPc(addr);
+      /* scllqk-flush-on-interceptor-commit */
+      flushDirty();
       return result;
     },
     flush: function () {
@@ -1265,7 +1272,8 @@ def drop_stale_runtime(files):
 def check_one(path: Path):
     src = path.read_text(encoding="utf-8")
     for needle in (MARK_BEGIN, MARK_END, "0x57580006", "0x57580008",
-                   "globalThis.Interceptor", "patchCode: function"):
+                   "globalThis.Interceptor", "patchCode: function",
+                   "scllqk-flush-on-interceptor-commit"):
         if needle not in src:
             sys.exit(f"✗ {path} 缺少 {needle}")
     subprocess.run(["node", "--check", str(path)], check=True)
