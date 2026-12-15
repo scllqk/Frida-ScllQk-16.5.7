@@ -50,7 +50,12 @@ C_BLOCK = r'''
 
 static unsigned long scl_shadow_pages[SCL_MAX_PAGES];
 static unsigned int scl_shadow_page_count = 0;
+static unsigned long scl_target_pages[SCL_MAX_PAGES];
+static unsigned long scl_target_offsets[SCL_MAX_PAGES];
+static char scl_target_paths[SCL_MAX_PAGES][256];
+static unsigned int scl_target_count = 0;
 static gboolean scl_shadow_installed = FALSE;
+static gboolean scl_skip_shadow = TRUE;
 
 static gboolean
 scl_text_shadow_target (const char * name)
@@ -61,7 +66,7 @@ scl_text_shadow_target (const char * name)
 }
 
 static gboolean
-scl_libc_is_preloaded (void)
+scl_libc_is_preloaded_slow (void)
 {
   gchar *cmdline = NULL;
   gsize len = 0;
@@ -76,6 +81,14 @@ scl_libc_is_preloaded (void)
     }
 
   return skip;
+}
+
+/* Cached at install time: the commit path runs with Gum's lock held and may
+ * have other threads suspended, so it must not call g_file_get_contents. */
+static gboolean
+scl_libc_is_preloaded (void)
+{
+  return scl_skip_shadow;
 }
 
 static void
@@ -94,7 +107,13 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
   if (fd < 0)
     return;
 
-  clean = g_malloc (SCL_PAGE);
+  clean = mmap (NULL, SCL_PAGE, PROT_READ | PROT_WRITE,
+      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (clean == MAP_FAILED)
+    {
+      close (fd);
+      return;
+    }
   /* PR_WXSHADOW_PATCH reads the user buffer through a single PTE and
    * rejects buffers crossing a page.  Map a page-aligned buffer instead of
    * handing it a possibly-unaligned heap allocation. */
@@ -102,7 +121,7 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (patched == MAP_FAILED)
     {
-      g_free (clean);
+      munmap (clean, SCL_PAGE);
       close (fd);
       return;
     }
@@ -139,7 +158,7 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
 
 beach:
   (void) munmap (patched, SCL_PAGE);
-  g_free (clean);
+  munmap (clean, SCL_PAGE);
   close (fd);
 }
 
@@ -190,7 +209,17 @@ agent_libc_text_shadow_scan (void)
       if (page < start)
         page += SCL_PAGE;
       for (; page + SCL_PAGE <= end; page += SCL_PAGE)
-        scl_libc_shadow_page (page, offset + (page - start), p);
+        {
+          if (scl_target_count < SCL_MAX_PAGES)
+            {
+              scl_target_pages[scl_target_count] = page;
+              scl_target_offsets[scl_target_count] = offset + (page - start);
+              g_strlcpy (scl_target_paths[scl_target_count], p,
+                  sizeof (scl_target_paths[0]));
+              scl_target_count++;
+            }
+          scl_libc_shadow_page (page, offset + (page - start), p);
+        }
     }
 
   fclose (f);
@@ -201,23 +230,21 @@ agent_libc_text_shadow_install (void)
 {
   if (scl_shadow_installed)
     return;
+  scl_skip_shadow = scl_libc_is_preloaded_slow ();
   scl_shadow_installed = TRUE;
   agent_libc_text_shadow_scan ();
 }
 
 /* scllqk-interceptor-commit-shadow-helper */
 /* Rebuild the shadow for ONE page right after Gum commits an inline hook.
- * The install-time scan only sees hooks present at startup; a script that
- * attaches getpid later writes .text through mprotect+memcpy and never
- * reaches the JS text-shadow wrapper (no Java bridge loaded).  Releasing an
- * existing shadow first keeps all same-page hooks in the new shadow and
- * avoids double-PATCH. */
+ * The install-time scan records every executable target page, so this runs
+ * without fopen/sscanf/malloc while Gum holds its lock and may have other
+ * threads suspended.  Releasing an existing shadow first keeps all same-page
+ * hooks in the new shadow and avoids double-PATCH. */
 void
 agent_libc_text_shadow_refresh_page (unsigned long page)
 {
-  FILE * f;
-  char line[512], perms[8], dev[32], inode[32], name[256];
-  unsigned int i;
+  unsigned int i, j;
 
   if (getpagesize () != (int) SCL_PAGE || scl_libc_is_preloaded ())
     return;
@@ -226,55 +253,26 @@ agent_libc_text_shadow_refresh_page (unsigned long page)
   if (!scl_shadow_installed)
     return;
 
-  f = fopen ("/proc/self/maps", "r");
-  if (f == NULL)
-    return;
-
-  while (fgets (line, sizeof (line), f) != NULL)
+  for (i = 0; i < scl_target_count; i++)
     {
-      unsigned long start, end, offset;
-      char * p;
-      unsigned long candidate;
-      int n;
-
-      memset (name, 0, sizeof (name));
-      n = sscanf (line, "%lx-%lx %7s %lx %31s %31s %255[^\n]",
-          &start, &end, perms, &offset, dev, inode, name);
-      if (n < 6 || strchr (perms, 'x') == NULL)
+      if (scl_target_pages[i] != page)
         continue;
 
-      p = name;
-      while (*p == ' ' || *p == '\t')
-        p++;
-      if (*p == '\0' || !scl_text_shadow_target (p))
-        continue;
-
-      candidate = start & ~(SCL_PAGE - 1);
-      if (candidate < start)
-        candidate += SCL_PAGE;
-      for (; candidate + SCL_PAGE <= end; candidate += SCL_PAGE)
+      (void) syscall (SYS_prctl, SCL_WX_RELEASE, 0UL, page, 0UL, 0UL);
+      for (j = 0; j < scl_shadow_page_count; j++)
         {
-          if (candidate != page)
-            continue;
-
-          (void) syscall (SYS_prctl, SCL_WX_RELEASE, 0UL, page, 0UL, 0UL);
-          for (i = 0; i < scl_shadow_page_count; i++)
+          if (scl_shadow_pages[j] == page)
             {
-              if (scl_shadow_pages[i] == page)
-                {
-                  scl_shadow_pages[i] =
-                      scl_shadow_pages[scl_shadow_page_count - 1];
-                  scl_shadow_page_count--;
-                  break;
-                }
+              scl_shadow_pages[j] =
+                  scl_shadow_pages[scl_shadow_page_count - 1];
+              scl_shadow_page_count--;
+              break;
             }
-          scl_libc_shadow_page (page, offset + (page - start), p);
-          fclose (f);
-          return;
         }
+      scl_libc_shadow_page (page, scl_target_offsets[i],
+          scl_target_paths[i]);
+      return;
     }
-
-  fclose (f);
 }
 
 /* Manual refresh hook (kept for callers that know exactly when the Java
