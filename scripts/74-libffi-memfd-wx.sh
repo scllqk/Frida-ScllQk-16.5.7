@@ -149,7 +149,7 @@ else:
             "#include <sys/mman.h>\n#define LACKS_SYS_MMAN_H 1\n",
             "#include <sys/mman.h>\n#include <sys/syscall.h>\n#include <stdio.h>\n#define LACKS_SYS_MMAN_H 1\n\n"
             "/* scllqk: survive gc-sections + strip */\n"
-            "__attribute__((used, retain)) const char scllqk_closure_memfd_marker[] =\n"
+            "__attribute__((used)) const char scllqk_closure_memfd_marker[] =\n"
             "  \"SCLDIAG-74-CLOSURE-MEMFD\";\n",
 
             "syscall-include",
@@ -236,7 +236,7 @@ else:
     tsub(
         "#include <fficonfig.h>\n\n#ifdef FFI_EXEC_STATIC_TRAMP\n",
         "#include <fficonfig.h>\n\n"
-        "const char __attribute__((used, retain)) scllqk_trampoline_memfd_marker[] = \"scllqk-tramp-memfd\";\n\n",
+        "const char scllqk_trampoline_memfd_marker[] = \"scllqk-tramp-memfd\";\n\n",
         "tramp-marker",
     )
     tsub(
