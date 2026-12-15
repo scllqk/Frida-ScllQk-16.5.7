@@ -313,9 +313,9 @@ jobs:
         run: |
           cd src/frida-mod
           echo "--- agent link command ---"
-          ninja -C build -t commands 2>/dev/null | grep -E 'Linking target .*lib/agent/.*\.so' | tail -1 | tee /tmp/agent-link-cmd.txt
+          ninja -C build -t commands 2>/dev/null | grep -iE 'agent.*\.so' | tail -5 | tee /tmp/agent-link-cmd.txt
           echo "--- ffi args in link ---"
-          tr ' ' '\n' < /tmp/agent-link-cmd.txt | grep -Ei 'ffi' || true
+          ninja -C build -t commands 2>/dev/null | grep -iE 'libffi|ffi_closure' | tail -10 || true
           echo "--- marker in SDK libffi.a ---"
           strings -a deps/sdk-android-arm64/lib/libffi.a | grep -E 'SCLDIAG-74-CLOSURE-MEMFD|scllqk-tramp-memfd' | head -5 || true
 
