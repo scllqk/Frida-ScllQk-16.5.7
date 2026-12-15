@@ -126,8 +126,7 @@ NEW_ALLOC = """  /* scllqk-05-memfd-interceptor-thunks: memfd-backed, hidden; fa
   if (self->thunks == NULL)
     self->thunks = gum_memory_allocate (NULL, code_size, page_size, GUM_PAGE_RW);"""
 
-PATCH_ANCHOR = ("  gum_memory_patch_code (self->thunks, 1024, "
-                "(GumMemoryPatchApplyFunc) gum_emit_thunks, self);")
+PATCH_ANCHOR = "  gum_memory_patch_code (self->thunks, 1024,"
 REMAP_CALL = """  /* scllqk-05-thunks-rx: drop W after thunks are emitted; mprotect on a
    * file mapping needs SELinux execmod, which app domain never has. */
   if (scl_thunks_n > 0)
@@ -174,7 +173,9 @@ def main() -> int:
         text = text.replace(INCLUDE_ANCHOR, INCLUDE_ADD, 1)
         text = text.replace(HELPER_ANCHOR, HELPER + HELPER_ANCHOR, 1)
         text = text.replace(OLD_ALLOC, NEW_ALLOC, 1)
-        text = text.replace(PATCH_ANCHOR, PATCH_ANCHOR + "\n" + REMAP_CALL, 1)
+        pos = text.index(PATCH_ANCHOR)
+        end = text.index(");", pos) + len(");")
+        text = text[:end] + "\n" + REMAP_CALL + text[end:]
         text = MARK + "\n" + text
 
         path.write_text(text, encoding="utf-8")
