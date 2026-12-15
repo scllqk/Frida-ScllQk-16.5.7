@@ -144,7 +144,7 @@ else:
     if "scllqk: memfd closure pool" not in s:
         sub(
             "#include <sys/mman.h>\n#define LACKS_SYS_MMAN_H 1\n",
-            "#include <sys/mman.h>\n#include <sys/syscall.h>\n#define LACKS_SYS_MMAN_H 1\n",
+            "#include <sys/mman.h>\n#include <sys/syscall.h>\n#include <stdio.h>\n#define LACKS_SYS_MMAN_H 1\n",
             "syscall-include",
         )
         sub(
@@ -166,6 +166,7 @@ else:
     return NULL;
   }""",
             """  /* scllqk: memfd closure pool */
+  fprintf (stderr, "[SCLDIAG] 74 closure pool\n");
   prot = PROT_READ | PROT_WRITE;
   dataseg = MAP_FAILED;
   codeseg = MAP_FAILED;
@@ -195,6 +196,7 @@ else:
 #endif
   if (dataseg == MAP_FAILED || codeseg == MAP_FAILED)
     {
+      fprintf (stderr, "[SCLDIAG] 74 closure fallback anon\n");
       dataseg = mmap (NULL, rounded_size,
           PROT_READ | PROT_WRITE | PROT_MPROTECT(PROT_EXEC),
           MAP_ANON | MAP_PRIVATE, -1, 0);
