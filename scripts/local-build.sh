@@ -64,6 +64,8 @@ python3 scripts/56-sigtrap-passthrough.py src/frida-mod
 # 58: libdl/libart .text shadow（CI build.yml:233，编译前打）
 python3 scripts/58-libc-text-shadow.py src/frida-mod
 python3 scripts/58-libc-text-shadow.py src/frida-mod --check
+python3 scripts/78-interceptor-commit-shadow.py src/frida-mod
+python3 scripts/78-interceptor-commit-shadow.py src/frida-mod --check
 python3 scripts/57-fd-peercred.py src/frida-mod
 python3 scripts/55-signal-filter.py src/frida-mod
 python3 scripts/38-relabel-internal.py src/frida-mod --identity build-identity.json

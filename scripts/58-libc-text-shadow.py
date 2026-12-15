@@ -205,6 +205,78 @@ agent_libc_text_shadow_install (void)
   agent_libc_text_shadow_scan ();
 }
 
+/* scllqk-interceptor-commit-shadow-helper */
+/* Rebuild the shadow for ONE page right after Gum commits an inline hook.
+ * The install-time scan only sees hooks present at startup; a script that
+ * attaches getpid later writes .text through mprotect+memcpy and never
+ * reaches the JS text-shadow wrapper (no Java bridge loaded).  Releasing an
+ * existing shadow first keeps all same-page hooks in the new shadow and
+ * avoids double-PATCH. */
+void
+agent_libc_text_shadow_refresh_page (unsigned long page)
+{
+  FILE * f;
+  char line[512], perms[8], dev[32], inode[32], name[256];
+  unsigned int i;
+
+  if (getpagesize () != (int) SCL_PAGE || scl_libc_is_preloaded ())
+    return;
+  if (syscall (SYS_prctl, SCL_WX_GET_TLB_MODE, 0UL, 0UL, 0UL, 0UL) < 0)
+    return;
+  if (!scl_shadow_installed)
+    return;
+
+  f = fopen ("/proc/self/maps", "r");
+  if (f == NULL)
+    return;
+
+  while (fgets (line, sizeof (line), f) != NULL)
+    {
+      unsigned long start, end, offset;
+      char * p;
+      unsigned long candidate;
+      int n;
+
+      memset (name, 0, sizeof (name));
+      n = sscanf (line, "%lx-%lx %7s %lx %31s %31s %255[^\n]",
+          &start, &end, perms, &offset, dev, inode, name);
+      if (n < 6 || strchr (perms, 'x') == NULL)
+        continue;
+
+      p = name;
+      while (*p == ' ' || *p == '\t')
+        p++;
+      if (*p == '\0' || !scl_text_shadow_target (p))
+        continue;
+
+      candidate = start & ~(SCL_PAGE - 1);
+      if (candidate < start)
+        candidate += SCL_PAGE;
+      for (; candidate + SCL_PAGE <= end; candidate += SCL_PAGE)
+        {
+          if (candidate != page)
+            continue;
+
+          (void) syscall (SYS_prctl, SCL_WX_RELEASE, 0UL, page, 0UL, 0UL);
+          for (i = 0; i < scl_shadow_page_count; i++)
+            {
+              if (scl_shadow_pages[i] == page)
+                {
+                  scl_shadow_pages[i] =
+                      scl_shadow_pages[scl_shadow_page_count - 1];
+                  scl_shadow_page_count--;
+                  break;
+                }
+            }
+          scl_libc_shadow_page (page, offset + (page - start), p);
+          fclose (f);
+          return;
+        }
+    }
+
+  fclose (f);
+}
+
 /* Manual refresh hook (kept for callers that know exactly when the Java
  * bridge has rewritten a page). */
 void
@@ -260,7 +332,7 @@ def main() -> int:
     v = vala.read_text(encoding="utf-8")
 
     if args.check:
-        ok_c = MARK in c
+        ok_c = MARK in c and "scllqk-interceptor-commit-shadow-helper" in c
         ok_v = MARK in v and "install_libc_text_shadow ();" in v
         print(f"  [{'applied' if ok_c else 'missing'}] agent libc text-shadow C")
         print(f"  [{'applied' if ok_v else 'missing'}] agent libc text-shadow call")
