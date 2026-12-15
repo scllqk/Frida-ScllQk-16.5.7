@@ -107,11 +107,15 @@ gum_try_alloc_n_pages_memfd (guint n_pages,
   }
 
   /* The anonymous mapping above was only used to find a suitable address
-   * (and to keep the near-allocation logic).  Replace it with the memfd. */
+   * (and to keep the near-allocation logic).  Replace it with the memfd.
+   * Keep the pages RWX: Gum writes into committed code slices after commit,
+   * so dropping W here breaks the agent.  MAP_PRIVATE makes /proc/self/maps
+   * show a private jit-cache line, which proccloak already hides (ART's
+   * shared jit-cache lines stay visible). */
   gum_memory_free (addr, size);
 
   base = mmap (addr, size, _gum_page_protection_to_posix (prot),
-      MAP_SHARED | (addr != NULL ? MAP_FIXED : 0), fd, 0);
+      MAP_PRIVATE | (addr != NULL ? MAP_FIXED : 0), fd, 0);
   close (fd);
   if (base == MAP_FAILED)
     return NULL;
