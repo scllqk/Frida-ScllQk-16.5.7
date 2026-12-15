@@ -62,6 +62,15 @@ if [ "$MODE" = "check" ]; then
     if grep -aq "libffi" "$a"; then echo "✗ $arch: .a 里仍残留 memfd 名 \"libffi\""; rc=1; fi
     [ "$rc" = 0 ] && echo "✓ $arch: memfd 路径就位，无 libc memfd_create 符号"
   done
+  t="$WORK/src/tramp.c"
+  if [ ! -f "$t" ]; then echo "✗ 缺 $WORK/src/tramp.c"; rc=1
+  elif ! grep -q "scllqk: memfd trampoline table" "$t"; then
+    echo "✗ tramp.c 未打 memfd trampoline table 补丁"; rc=1
+  elif ! grep -q 'syscall (__NR_memfd_create, "jit-cache"' "$t"; then
+    echo "✗ tramp.c 的 memfd 名/裸 syscall 不对"; rc=1
+  else
+    echo "✓ tramp.c: memfd trampoline table 已就位"
+  fi
   exit $rc
 fi
 
@@ -218,6 +227,119 @@ else:
     )
     p.write_text(s)
     print("  closures.c: 3 处已改")
+
+# ---- tramp.c -------------------------------------------------------------
+# 74 原来只改 closures.c 的 dlmmap path；libffi 的静态 trampoline table 仍在
+# tramp_table_map() 里用匿名 RW mmap + MAP_FIXED 建 code table，Java bridge
+# 之后留下的匿名 r-xp 页就是它。必须同样 memfd 化。
+p = src / "src" / "tramp.c"
+t = p.read_text()
+if "scllqk: memfd trampoline table" in t:
+    print("  tramp.c 已打过补丁，跳过")
+else:
+    def tsub(old, new, tag):
+        global t
+        n = t.count(old)
+        if n != 1:
+            raise SystemExit("%s: expected 1 occurrence, found %d" % (tag, n))
+        t = t.replace(old, new)
+
+    tsub(
+        "#ifdef __linux__\n#include <linux/limits.h>\n#include <linux/types.h>\n#endif\n",
+        "#ifdef __linux__\n#include <linux/limits.h>\n#include <linux/types.h>\n"
+        "#include <sys/syscall.h>\n#ifndef MFD_CLOEXEC\n"
+        "# define MFD_CLOEXEC 0x0001U\n#endif\n#endif\n",
+        "tramp-includes",
+    )
+    tsub(
+        """static int
+tramp_table_map (struct tramp_table *table)
+{
+  char *addr;
+
+  /*
+   * Create an anonymous mapping twice the map size. The top half will be used
+   * for the code table. The bottom half will be used for the parameter table.
+   */
+  addr = mmap (NULL, tramp_globals.map_size * 2, PROT_READ | PROT_WRITE,
+    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (addr == MAP_FAILED)
+    return 0;
+
+  /*
+   * Replace the top half of the anonymous mapping with the code table mapping.
+   */
+  table->code_table = mmap (addr, tramp_globals.map_size, PROT_READ | PROT_EXEC,
+    MAP_PRIVATE | MAP_FIXED, tramp_globals.fd, tramp_globals.offset);
+  if (table->code_table == MAP_FAILED)
+    {
+      (void) munmap (addr, tramp_globals.map_size * 2);
+      return 0;
+    }
+  table->parm_table = table->code_table + tramp_globals.map_size;
+  return 1;
+}
+""",
+        """static int
+tramp_table_map (struct tramp_table *table)
+{
+  char *addr;
+
+#if defined (__linux__)
+  /* scllqk: memfd trampoline table. The upstream anonymous mapping leaves
+   * an r-xp anonymous VMA after Java.perform; mirror the closure-pool fix by
+   * backing both halves with one private memfd named like ART's jit-cache. */
+  {
+    int scl_fd = (int) syscall (__NR_memfd_create, "jit-cache", MFD_CLOEXEC);
+    size_t scl_size = tramp_globals.map_size * 2;
+    if (scl_fd != -1)
+      {
+        if (ftruncate (scl_fd, (off_t) scl_size) == 0 &&
+            write (scl_fd, tramp_globals.text, tramp_globals.map_size) ==
+                (ssize_t) tramp_globals.map_size)
+          {
+            addr = mmap (NULL, scl_size, PROT_READ | PROT_WRITE,
+                MAP_SHARED, scl_fd, 0);
+            if (addr != MAP_FAILED)
+              {
+                table->code_table = mmap (addr, tramp_globals.map_size,
+                    PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, scl_fd, 0);
+                if (table->code_table != MAP_FAILED)
+                  {
+                    table->parm_table = table->code_table +
+                        tramp_globals.map_size;
+                    close (scl_fd);
+                    return 1;
+                  }
+                (void) munmap (addr, scl_size);
+              }
+          }
+        close (scl_fd);
+      }
+  }
+#endif
+
+  /* Fallback: upstream anonymous mapping. */
+  addr = mmap (NULL, tramp_globals.map_size * 2, PROT_READ | PROT_WRITE,
+    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (addr == MAP_FAILED)
+    return 0;
+
+  table->code_table = mmap (addr, tramp_globals.map_size, PROT_READ | PROT_EXEC,
+    MAP_PRIVATE | MAP_FIXED, tramp_globals.fd, tramp_globals.offset);
+  if (table->code_table == MAP_FAILED)
+    {
+      (void) munmap (addr, tramp_globals.map_size * 2);
+      return 0;
+    }
+  table->parm_table = table->code_table + tramp_globals.map_size;
+  return 1;
+}
+""",
+        "tramp-table-map",
+    )
+    p.write_text(t)
+    print("  tramp.c: memfd trampoline table 已改")
 
 # ---- meson.build ----------------------------------------------------------
 m = src / "meson.build"
