@@ -318,6 +318,12 @@ jobs:
           #     50/54/61 负责隐藏 libart/.oat 写入与 ArtMethod flags。
           python3 scripts/35-stealth-java-bridge-rename.py src/frida-mod
           python3 scripts/35-stealth-java-bridge-rename.py src/frida-mod --check
+          # 77: root-fix spawn Java.perform — upstream pending flush relies on
+          # Java method replacement installed before resume (silently no-ops in
+          # Zymbiote spawn). Replace with JS polling on currentApplication();
+          # no new mapping/thread/Java replacement, hiding surface unchanged.
+          python3 scripts/77-java-bridge-spawn-perform.py src/frida-mod
+          python3 scripts/77-java-bridge-spawn-perform.py src/frida-mod --check
           # 50 把 KPM text-shadow ABI 接到真实 frida-java-bridge 的 libart 补丁上
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod
           python3 scripts/50-text-shadow-java-bridge.py src/frida-mod --check
