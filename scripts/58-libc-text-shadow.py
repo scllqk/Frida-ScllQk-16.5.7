@@ -46,7 +46,7 @@ C_BLOCK = r'''
 # define SCL_WX_PATCH        0x57580006UL
 # define SCL_WX_RELEASE      0x57580008UL
 # define SCL_PAGE            4096UL
-# define SCL_MAX_PAGES       64U
+# define SCL_MAX_PAGES       512U
 
 static unsigned long scl_shadow_pages[SCL_MAX_PAGES];
 static unsigned int scl_shadow_page_count = 0;
