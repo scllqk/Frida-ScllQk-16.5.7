@@ -37,7 +37,7 @@ OLD_BODY = re.compile(
 NEW_BODY = """  _performPendingVmOpsWhenReady () {
     /* %s */
     const runtime = this;
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + 30000;
     const poll = () => {
       if (runtime._pendingVmOps.length === 0) {
         return;
