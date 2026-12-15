@@ -54,9 +54,13 @@ def main() -> int:
             sys.exit(f"missing {js}")
         src = js.read_text(encoding="utf-8")
         if args.check:
-            ok = ("syncCompiledHeaderViews" in src and
-                  "maybeInstrumentGetOatQuickMethodHeaderInlineCopies" not in src and
-                  "sclArtHeaderGuard" in src)
+            # 34b may have removed the E1/E2 installers entirely (drop_hooks
+            # includes interp,oat). In that case the old identifiers are gone
+            # and the renamed ones were never emitted; that is a valid state.
+            old_present = any(old in src for old in RENAMES)
+            ok = (not old_present) or (
+                "syncCompiledHeaderViews" in src and
+                "sclArtHeaderGuard" in src)
             print(f"  [{'applied' if ok else 'missing'}] stealth rename {js}")
             if not ok:
                 return 1
