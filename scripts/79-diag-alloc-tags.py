@@ -14,7 +14,7 @@ from pathlib import Path
 MARK = "SCLDIAG-79"
 
 GUMCODE = [
-    ("  fprintf (stderr, \"[SCLDIAG] 62 code-pages\\n\");\n",
+    ("gum_alloc_n_pages_memfd (guint n_pages,\n                         GumPageProtection prot)\n{\n  gpointer result;\n  fprintf (stderr, \"[SCLDIAG] 62 code-pages\\n\");",
      "gum_alloc_n_pages_memfd (guint n_pages,\n                         GumPageProtection prot)\n{\n  gpointer result;"),
     ("    fprintf (stderr, \"[SCLDIAG] 64 deflector-thunk\\n\");\n    dispatcher->thunk = gum_alloc_n_pages_memfd (1, GUM_PAGE_RW);",
      "    dispatcher->thunk = gum_alloc_n_pages_memfd (1, GUM_PAGE_RW);"),
