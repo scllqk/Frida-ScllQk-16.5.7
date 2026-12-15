@@ -47,6 +47,7 @@ C_BLOCK = r'''
 # define SCL_WX_RELEASE      0x57580008UL
 # define SCL_PAGE            4096UL
 # define SCL_MAX_PAGES       512U
+# define SCL_MAX_SHADOW_PAGES 64U
 
 static unsigned long scl_shadow_pages[SCL_MAX_PAGES];
 static unsigned int scl_shadow_page_count = 0;
@@ -100,7 +101,7 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
   int fd;
   long rc;
 
-  if (scl_shadow_page_count >= SCL_MAX_PAGES)
+  if (scl_shadow_page_count >= SCL_MAX_SHADOW_PAGES)
     return;
 
   fd = open (path, O_RDONLY | O_CLOEXEC);
