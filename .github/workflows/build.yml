@@ -307,6 +307,19 @@ jobs:
         run: |
           # 20 deploy deps/sdk-android-{arm64,arm}/lib/libffi.a；74 之后必须重链接
           bash scripts/74-libffi-memfd-wx.sh
+          # 74 生成的 libffi.a 会被 gum/gumjs 里的未 patched libffi 抢先解析，
+          # 必须强制 whole-archive 让 patched 全套 ffi_* 符号先生效。
+          python3 - <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path('src/frida-mod/build/build.ninja')
+          s = p.read_text()
+          pat = r'(?<![\w/])(/[^\s:]*?/lib/libffi\.a)(?![\w])'
+          s2, n = re.subn(pat, r'-Wl,--whole-archive \1 -Wl,--no-whole-archive', s)
+          if n < 1:
+              sys.exit('build.ninja: no libffi.a link entry to wrap')
+          p.write_text(s2)
+          print(f'wrapped {n} libffi.a link entries with --whole-archive')
+          PY
           bash scripts/90-build-make.sh
 
       - name: diag agent libffi link source
