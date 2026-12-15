@@ -63,6 +63,9 @@ if [ "$MODE" = "check" ]; then
     if ! "$LLVM_BIN/llvm-nm" "$a" 2>/dev/null | grep -q "scllqk_trampoline_memfd_marker"; then
       echo "✗ $arch: libffi.a 里没有 trampoline memfd 补丁标记"; rc=1;
     fi
+    if ! grep -aq "SCLDIAG-74-CLOSURE-MEMFD" "$a"; then
+      echo "✗ $arch: libffi.a 里没有 closure memfd marker"; rc=1;
+    fi
     [ "$rc" = 0 ] && echo "✓ $arch: memfd 路径就位，无 libc memfd_create 符号，trampoline 补丁已编入"
   done
   exit $rc
@@ -144,7 +147,11 @@ else:
     if "scllqk: memfd closure pool" not in s:
         sub(
             "#include <sys/mman.h>\n#define LACKS_SYS_MMAN_H 1\n",
-            "#include <sys/mman.h>\n#include <sys/syscall.h>\n#define LACKS_SYS_MMAN_H 1\n",
+            "#include <sys/mman.h>\n#include <sys/syscall.h>\n#include <stdio.h>\n#define LACKS_SYS_MMAN_H 1\n\n"
+            "/* scllqk: survive gc-sections + strip */\n"
+            "__attribute__((used)) const char scllqk_closure_memfd_marker[] =\n"
+            "  \"SCLDIAG-74-CLOSURE-MEMFD\";\n",
+
             "syscall-include",
         )
         sub(
@@ -166,6 +173,7 @@ else:
     return NULL;
   }""",
             """  /* scllqk: memfd closure pool */
+  fprintf (stderr, "[SCLDIAG] 74 closure pool\n");
   prot = PROT_READ | PROT_WRITE;
   dataseg = MAP_FAILED;
   codeseg = MAP_FAILED;
@@ -195,21 +203,8 @@ else:
 #endif
   if (dataseg == MAP_FAILED || codeseg == MAP_FAILED)
     {
-      dataseg = mmap (NULL, rounded_size,
-          PROT_READ | PROT_WRITE | PROT_MPROTECT(PROT_EXEC),
-          MAP_ANON | MAP_PRIVATE, -1, 0);
-      if (dataseg == MAP_FAILED)
-        return NULL;
-      codeseg = mremap (dataseg, rounded_size, NULL, rounded_size, MAP_REMAPDUP);
-      if (codeseg == MAP_FAILED) {
-        munmap (dataseg, rounded_size);
-        return NULL;
-      }
-      if (mprotect (codeseg, rounded_size, PROT_READ | PROT_EXEC) == -1) {
-        munmap (codeseg, rounded_size);
-        munmap (dataseg, rounded_size);
-        return NULL;
-      }
+      fprintf (stderr, "[SCLDIAG] 74 closure memfd failed\n");
+      return NULL;
     }""",
             "closure-pool",
         )

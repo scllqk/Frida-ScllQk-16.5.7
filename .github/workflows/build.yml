@@ -301,12 +301,18 @@ jobs:
         run: bash scripts/20-build-native.sh "${{ inputs.target_host || 'android-arm64' }}"
 
       - name: libffi closure pool memfd-backed (74) + relink
+        env:
+          CFLAGS: "-Wno-format -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-int-conversion -Wno-sign-compare -Wno-format-nonliteral"
+          VALAFLAGS: "--disable-warnings"
         run: |
           # 20 deploy deps/sdk-android-{arm64,arm}/lib/libffi.a；74 之后必须重链接
           bash scripts/74-libffi-memfd-wx.sh
           bash scripts/90-build-make.sh
 
       - name: Java/ObjC layer feature cleanup + incremental rebuild
+        env:
+          CFLAGS: "-Wno-format -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-int-conversion -Wno-sign-compare -Wno-format-nonliteral"
+          VALAFLAGS: "--disable-warnings"
         run: |
           # 34 改 build 目录 node_modules（npm 拉取的 frida-java/objc-bridge），
           # 删 runtime 中间产物强制重编 —— node_modules 不是 ninja 依赖
