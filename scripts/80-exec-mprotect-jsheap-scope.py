@@ -117,7 +117,7 @@ G_GNUC_INTERNAL gboolean scl_anon_exec_is_registered (gconstpointer address, gsi
         [
             (
                 '#include "gumquickmacros.h"\n',
-                '#include "gumquickmacros.h"\n#include "gummemory-priv.h" /* scl64-80-jsheap-scope */\n',
+                '#include "gumquickmacros.h"\n\n/* scl64-80-jsheap-scope */\nvoid scl_anon_exec_register (gpointer address, gsize size);\n',
             ),
             (
                 """    result = gum_try_alloc_n_pages_near (size / page_size, GUM_PAGE_RW, &spec);
@@ -159,7 +159,7 @@ G_GNUC_INTERNAL gboolean scl_anon_exec_is_registered (gconstpointer address, gsi
         [
             (
                 '#include "gumv8scope.h"\n',
-                '#include "gumv8scope.h"\n#include "gummemory-priv.h" /* scl64-80-jsheap-scope */\n',
+                '#include "gumv8scope.h"\n\n/* scl64-80-jsheap-scope */\nextern "C" void scl_anon_exec_register (gpointer address, gsize size);\n',
             ),
             (
                 """    result = gum_try_alloc_n_pages_near (size / page_size, GUM_PAGE_RW, &spec);
