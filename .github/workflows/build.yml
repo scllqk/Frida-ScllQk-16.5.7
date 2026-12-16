@@ -316,10 +316,14 @@ jobs:
           "$NM" src/frida-mod/deps/sdk-android-arm64/lib/libffi.a 2>/dev/null | grep -E 'ffi_closure_alloc|open_temp_exec_file_memfd|open_temp_exec_file_opts' | head -20 || true
           echo '--- patched closures.c.o strings ---'
           "$AR" p src/frida-mod/deps/sdk-android-arm64/lib/libffi.a closures.c.o 2>/dev/null | strings | grep -E 'jit-cache|SCLDIAG-74|LIBFFI_TMPDIR|libffi' | head -20 || true
-          echo '--- gum archive ffi providers ---'
-          "$NM" src/frida-mod/build/subprojects/frida-gum/gum/libfrida-gum-1.0.a 2>/dev/null | grep -E 'ffi_closure_alloc|open_temp_exec_file_opts' | head -20 || true
-          echo '--- gumjs archive ffi providers ---'
-          "$NM" src/frida-mod/build/subprojects/frida-gum/bindings/gumjs/libfrida-gumjs-1.0.a 2>/dev/null | grep -E 'ffi_closure_alloc|open_temp_exec_file_opts' | head -20 || true
+          echo '--- all archives defining ffi_closure_alloc ---'
+          NM="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          for a in $(find src/frida-mod/build src/frida-mod/deps/sdk-android-arm64/lib -name '*.a' 2>/dev/null); do
+            if "$NM" "$a" 2>/dev/null | grep -qE ' [Tt] ffi_closure_alloc$'; then
+              echo "PROVIDER $a"
+              "$NM" "$a" 2>/dev/null | grep -E ' [Tt] ffi_closure_alloc$| [Tt] open_temp_exec_file_memfd$| [dDbB] open_temp_exec_file_opts' | head -10 || true
+            fi
+          done
 
       - name: diag agent libffi link source
         run: |
