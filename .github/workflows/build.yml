@@ -301,12 +301,9 @@ jobs:
           # 76：真机上 memfd PROT_EXEC 会被拒，补一条匿名 RW + mprotect W^X 路径
           python3 scripts/76-bootstrap-wx-split.py src/frida-mod
           python3 scripts/76-bootstrap-wx-split.py src/frida-mod --check
-          # 79：Gum mprotect 收口点，把 Java bridge 的匿名 RW→可执行页改成 memfd-backed
+          # 79：唯一入口 —— Gum mprotect 收口 + JS 页登记 + libffi closure 页收口
           python3 scripts/79-exec-mprotect-memfd.py src/frida-mod
           python3 scripts/79-exec-mprotect-memfd.py src/frida-mod --check
-          # 80：把 79 收窄到 JS Memory.alloc 页，避免误伤 spawn/bootstrap
-          python3 scripts/80-exec-mprotect-jsheap-scope.py src/frida-mod
-          python3 scripts/80-exec-mprotect-jsheap-scope.py src/frida-mod --check
 
       - name: Build (native)
         run: bash scripts/20-build-native.sh "${{ inputs.target_host || 'android-arm64' }}"
