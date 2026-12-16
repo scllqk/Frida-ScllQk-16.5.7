@@ -41,6 +41,11 @@ python3 scripts/15-rename-meson-refs.py src/frida-mod
 
 echo "==> [5/9] 编译"
 bash scripts/20-build-native.sh "$HOST"
+# 20 在这里重新部署全新 SDK，会把第一阶段 74 打好的 libffi.a 覆盖回原版。
+# 47 产出的 gadget/agent/server 才是最终 artifact，所以必须在本次 SDK
+# deploy 之后重放 74，否则最终 agent 仍会带匿名 RWX closure 池。
+CFLAGS="-Wno-format -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-int-conversion -Wno-sign-compare -Wno-format-nonliteral" \
+  bash scripts/74-libffi-memfd-wx.sh
 
 echo "==> [6/9] java-bridge 清理 + 增量重编"
 python3 scripts/34-patch-java-bridge.py src/frida-mod --identity "$IDENTITY"
