@@ -315,7 +315,7 @@ jobs:
           p = pathlib.Path('src/frida-mod/build/build.ninja')
           s = p.read_text()
           s2, n = re.subn(
-              r'(-o\s+subprojects/frida-core/lib/agent/libbwvsqwb\.so)',
+              r'(-o\s+\S*libbwvsqwb\.so)',
               r'\1 -Wl,-Map,/tmp/agent.map', s, count=1)
           if n != 1:
               sys.exit('agent link line not found (%d)' % n)
