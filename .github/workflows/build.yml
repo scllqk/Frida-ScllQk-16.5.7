@@ -306,32 +306,9 @@ jobs:
           VALAFLAGS: "--disable-warnings"
         run: |
           # 20 deploy deps/sdk-android-{arm64,arm}/lib/libffi.a；74 之后必须重链接
+          # 74 现在是外科式替换原 archive 的 closures.c.o / tramp.c.o，
+          # 不再需要 whole-archive 链接 hack。
           bash scripts/74-libffi-memfd-wx.sh
-          # 74 生成的 libffi.a 会被 gum/gumjs 里的未 patched libffi 抢先解析，
-          # 必须强制 whole-archive 让 patched 全套 ffi_* 符号先生效。
-          python3 - <<'PY'
-          import pathlib, re, sys
-          p = pathlib.Path('src/frida-mod/build/build.ninja')
-          lines = p.read_text().splitlines(keepends=True)
-          pat = r'(?<![\w/])(/[^\s:]*?/lib/libffi\.a)(?![\w])'
-          wrapped = '-Wl,--whole-archive /home/runner/work/frida-wxfix-20261215n/frida-wxfix-20261215n/src/frida-mod/deps/sdk-android-arm64/lib/libffi.a -Wl,--no-whole-archive'
-          # 只按 assignment 行处理，避免 ninja 把 -Wl 当输入文件；
-          # 必须放到 --start-group 之后、gum/gumjs 之前，否则符号已被旧 libffi
-          # 解析，patched 段会被 --gc-sections 丢掉。
-          n = 0
-          for i, line in enumerate(lines):
-              if '=' in line and 'sdk-android-arm64/lib/libffi.a' in line:
-                  line2, k = re.subn(pat, '', line)
-                  n += k
-                  line2 = line2.replace('-Wl,--start-group', '-Wl,--start-group ' + wrapped, 1)
-                  if line2 == line:
-                      continue
-                  lines[i] = line2
-          if n < 1:
-              sys.exit('build.ninja: no assignment-line libffi.a entry to move')
-          p.write_text(''.join(lines))
-          print(f'moved {n} libffi.a entries to front of --start-group with --whole-archive')
-          PY
           bash scripts/90-build-make.sh
 
       - name: diag agent libffi link source

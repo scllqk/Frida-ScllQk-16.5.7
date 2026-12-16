@@ -59,12 +59,12 @@ if [ "$MODE" = "check" ]; then
     if "$LLVM_BIN/llvm-nm" -u "$a" 2>/dev/null | grep -q " U memfd_create$"; then
       echo "✗ $arch: 仍在引用 libc memfd_create（应为裸 syscall）"; rc=1
     fi
-    if grep -aq "libffi" "$a"; then echo "✗ $arch: .a 里仍残留 memfd 名 \"libffi\""; rc=1; fi
-    if ! "$LLVM_BIN/llvm-nm" "$a" 2>/dev/null | grep -q "scllqk_trampoline_memfd_marker"; then
-      echo "✗ $arch: libffi.a 里没有 trampoline memfd 补丁标记"; rc=1;
+    if "$LLVM_BIN/llvm-ar" p "$a" closures.c.o 2>/dev/null | grep -aq "libffi"; then echo "✗ $arch: closures.c.o 仍残留 memfd 名 \"libffi\""; rc=1; fi
+    if ! "$LLVM_BIN/llvm-ar" p "$a" tramp.c.o 2>/dev/null | grep -aq "scllqk-tramp-memfd"; then
+      echo "✗ $arch: tramp.c.o 里没有 trampoline memfd 补丁标记"; rc=1;
     fi
-    if ! grep -aq "SCLDIAG-74-CLOSURE-MEMFD" "$a"; then
-      echo "✗ $arch: libffi.a 里没有 closure memfd marker"; rc=1;
+    if ! "$LLVM_BIN/llvm-ar" p "$a" closures.c.o 2>/dev/null | grep -aq "SCLDIAG-74-CLOSURE-MEMFD"; then
+      echo "✗ $arch: closures.c.o 里没有 closure memfd marker"; rc=1;
     fi
     [ "$rc" = 0 ] && echo "✓ $arch: memfd 路径就位，无 libc memfd_create 符号，trampoline 补丁已编入"
   done
@@ -419,14 +419,31 @@ for arch in arm64 arm; do
 done
 
 # ---------------------------------------------------------------------------
-# 5. 装进 SDK（原件只备份一次）
+# 5. 外科式替换 SDK libffi.a 的 closures.c.o / tramp.c.o
+#    不整包覆盖：整包替换会让 link 取到不同布局的 archive，之前 whole-archive
+#    也没让 patched member 生效。只替换这两个 member，符号集合和 archive 布局
+#    与 SDK 原件保持一致，ninja 正常链接即可。
 # ---------------------------------------------------------------------------
-say "[5/5] 安装到 deps/sdk-android-{arm64,arm}/lib"
+say "[5/5] 替换 deps/sdk-android-{arm64,arm}/lib/libffi.a 的 closures.c.o / tramp.c.o"
 for arch in arm64 arm; do
   dst="$FRIDA_MOD/deps/sdk-android-$arch/lib/libffi.a"
   [ -f "$dst.orig" ] || cp -a "$dst" "$dst.orig"
-  cp "$BUILD_ROOT-$arch/src/libffi.a" "$dst"
-  printf '  ✓ %s -> %s (%s 字节)\n' "$arch" "$dst" "$(stat -c%s "$dst")"
+  patch_a="$BUILD_ROOT-$arch/src/libffi.a"
+  [ -f "$patch_a" ] || die "$arch: 没有产出 $patch_a"
+  tmp="$(mktemp -d)"
+  (
+    cd "$tmp"
+    "$LLVM_BIN/llvm-ar" x "$patch_a" closures.c.o tramp.c.o
+    for member in closures.c.o tramp.c.o; do
+      [ -f "$member" ] || die "$arch: patched archive 缺少 $member"
+    done
+    cp "$dst" "$dst.new"
+    "$LLVM_BIN/llvm-ar" r "$dst.new" closures.c.o tramp.c.o
+    "$LLVM_BIN/llvm-ranlib" "$dst.new" 2>/dev/null || true
+    mv "$dst.new" "$dst"
+  )
+  rm -rf "$tmp"
+  printf '  ✓ %s: closures.c.o + tramp.c.o 已替换 (%s 字节)\n' "$arch" "$(stat -c%s "$dst")"
 done
 
 say "完成。必须再跑一次 scripts/90-build-make.sh 让 gum/agent/gadget 重新链接。"
