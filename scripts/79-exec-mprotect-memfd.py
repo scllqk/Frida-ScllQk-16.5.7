@@ -33,6 +33,7 @@ INCLUDES_NEW = INCLUDES_ANCHOR + f"""
 static gboolean scl_anon_exec_range_is_anonymous (gpointer address, gsize size);
 static gboolean scl_anon_exec_remap (gpointer address, gsize size, gint prot);
 G_GNUC_INTERNAL void scl_anon_exec_harden_containing (gpointer address);
+G_GNUC_INTERNAL void scl_anon_exec_harden_range (gpointer address, gsize size);
 """
 
 HELPERS_ANCHOR = """static gboolean gum_memory_get_protection (gconstpointer address, gsize n,
@@ -247,6 +248,23 @@ scl_anon_exec_harden_containing (gpointer address)
   if (!scl_anon_exec_remap ((gpointer) start_addr, end_addr - start_addr,
       prot))
     fprintf (stderr, "[{DIAG}] closure harden failed\\n");
+}}
+
+/* {MARKER}: harden a known executable range without consulting maps.
+ * libffi passes its code-table address and size directly; proccloak may filter
+ * /proc/self/maps inside the target, so the containing-VMA helper is not
+ * reliable there. */
+G_GNUC_INTERNAL void
+scl_anon_exec_harden_range (gpointer address, gsize size)
+{{
+  if (address == NULL || size == 0)
+    return;
+
+  fprintf (stderr, "[{DIAG}] harden range %p %lu\\n", address,
+      (unsigned long) size);
+  scl_anon_exec_register (address, size);
+  if (!scl_anon_exec_remap (address, size, PROT_READ | PROT_EXEC))
+    fprintf (stderr, "[{DIAG}] range harden failed\\n");
 }}
 """
 
@@ -516,14 +534,14 @@ gum_on_ffi_allocate (void * base_address,
       return 0;
     }
   table->parm_table = table->code_table + tramp_globals.map_size;
-  scl_anon_exec_harden_containing (table->code_table);
+  scl_anon_exec_harden_range (table->code_table, tramp_globals.map_size);
   return 1;
 }
 """,
             ),
             (
                 '''        "const char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\n"''',
-                '''        "const char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\nvoid scl_anon_exec_harden_containing (void * address);\\n\\n"''',
+                '''        "const char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\nvoid scl_anon_exec_harden_range (void * address, size_t size);\\n\\n"''',
             ),
             (
                 'ninja -C "$BUILD_ROOT-$arch" >/dev/null\n',
