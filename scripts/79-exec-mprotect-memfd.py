@@ -237,8 +237,12 @@ scl_anon_exec_harden_containing (gpointer address)
 
   fclose (fp);
   if (!found || start_addr == end_addr)
+  {{
+    fprintf (stderr, "[{DIAG}] harden skip %p\\n", address);
     return;
+  }}
 
+  fprintf (stderr, "[{DIAG}] harden %lx-%lx\\n", start_addr, end_addr);
   scl_anon_exec_register ((gpointer) start_addr, end_addr - start_addr);
   if (!scl_anon_exec_remap ((gpointer) start_addr, end_addr - start_addr,
       prot))
@@ -369,6 +373,30 @@ G_GNUC_INTERNAL gboolean scl_anon_exec_is_registered (gconstpointer address, gsi
         ],
     ),
     (
+        "gum/gum.c",
+        [
+            (
+                """static void
+gum_on_ffi_allocate (void * base_address,
+                     size_t size)
+{
+  GumMemoryRange range;
+""",
+                """/* scl64-exec-mprotect-memfd-unified */
+void scl_anon_exec_harden_containing (gpointer address);
+
+static void
+gum_on_ffi_allocate (void * base_address,
+                     size_t size)
+{
+  scl_anon_exec_harden_containing (base_address);
+
+  GumMemoryRange range;
+""",
+            ),
+        ],
+    ),
+    (
         "bindings/gumjs/gumquickcore.c",
         [
             (
@@ -455,6 +483,47 @@ G_GNUC_INTERNAL gboolean scl_anon_exec_is_registered (gconstpointer address, gsi
                   table->code_table = MAP_FAILED;
                 if (table->code_table != MAP_FAILED)
 """,
+            ),
+            (
+                """  /* Fallback: upstream anonymous mapping. */
+  addr = mmap (NULL, tramp_globals.map_size * 2, PROT_READ | PROT_WRITE,
+    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (addr == MAP_FAILED)
+    return 0;
+
+  table->code_table = mmap (addr, tramp_globals.map_size, PROT_READ | PROT_EXEC,
+    MAP_PRIVATE | MAP_FIXED, tramp_globals.fd, tramp_globals.offset);
+  if (table->code_table == MAP_FAILED)
+    {
+      (void) munmap (addr, tramp_globals.map_size * 2);
+      return 0;
+    }
+  table->parm_table = table->code_table + tramp_globals.map_size;
+  return 1;
+}
+""",
+                """  /* Fallback: upstream anonymous mapping. */
+  addr = mmap (NULL, tramp_globals.map_size * 2, PROT_READ | PROT_WRITE,
+    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (addr == MAP_FAILED)
+    return 0;
+
+  table->code_table = mmap (addr, tramp_globals.map_size, PROT_READ | PROT_EXEC,
+    MAP_PRIVATE | MAP_FIXED, tramp_globals.fd, tramp_globals.offset);
+  if (table->code_table == MAP_FAILED)
+    {
+      (void) munmap (addr, tramp_globals.map_size * 2);
+      return 0;
+    }
+  table->parm_table = table->code_table + tramp_globals.map_size;
+  scl_anon_exec_harden_containing (table->code_table);
+  return 1;
+}
+""",
+            ),
+            (
+                '''        "const char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\n"''',
+                '''        "const char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\nvoid scl_anon_exec_harden_containing (gpointer address);\\n\\n"''',
             ),
         ],
     ),
