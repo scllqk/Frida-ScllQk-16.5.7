@@ -21,11 +21,11 @@ Memory.patchCode(...);            // gum_try_mprotect(..., RWX)
 
 79 在 `gum_try_mprotect()` 里加一个收口：
 
-1. 仅当目标 `prot` 含 `PROT_EXEC` 才参与判断；
-2. 读 `/proc/self/maps`，要求目标页落在**纯匿名 VMA**（dev `00:00`、inode 0、5 字段无 pathname）；
+1. 仅当目标 `prot` 含 `PROT_EXEC` 且该范围已由 80 登记（`scl_anon_exec_is_registered`）才参与收口；
+2. 命中已 remap 过的区间（`scl_anon_exec_is_remapped`）时只调用 `mprotect` 改权限，不再复制/重映射；否则
 3. `memfd_create("jit-cache", MFD_CLOEXEC)` + `ftruncate`；
 4. 通过临时 `MAP_SHARED` 镜像把原页内容复制进 memfd；
-5. `mmap(address, size, prot, MAP_SHARED | MAP_FIXED, fd, 0)` 原地重映射；
+5. `mmap(address, size, prot, MAP_SHARED | MAP_FIXED, fd, 0)` 原地重映射并记录 remapped 区间；新分配登记时清掉重叠记录；
 6. 任一步失败都回退原来的 `mprotect`，不阻塞功能。
 
 真实 VMA 保护仍是调用方请求的值；改变的只是 backing store。文件映射加执行权限走
@@ -36,7 +36,7 @@ Memory.patchCode(...);            // gum_try_mprotect(..., RWX)
 workflow、`local-build.sh`、`47-build-gadget-extra.sh` 都按顺序调用，每个都跑 `--check`：
 
 - **79（mprotect 收口）**：`gum_try_mprotect()` 中匿名 RW 页转可执行时，复制页内容到 `memfd("jit-cache")` 并 `MAP_FIXED` 原地重映射。
-- **80（JS 页范围）**：`gummemory-priv.h` 暴露登记接口；`gumquickmemory.c` / `gumv8memory.cpp` 的 `Memory.alloc` 页在分配成功后登记；mprotect gate 只处理已登记范围，spawn/bootstrap 不再误伤。门禁不再读进程内 `/proc/self/maps`（proccloak 会过滤），只信任 registry。
+- **80（JS/CModule 页范围）**：`gummemory-priv.h` 暴露登记接口；`gumquickmemory.c` / `gumv8memory.cpp` 的 `Memory.alloc` 页以及 `gumcmodule.c` 的 CModule 代码页（`base = gum_memory_allocate(...)` 后）在分配成功后登记；mprotect gate 只处理已登记范围，spawn/bootstrap 不再误伤。门禁不再读进程内 `/proc/self/maps`（proccloak 会过滤），只信任 registry。CModule 页是 Java bridge 在一次 `Java.perform` 后留下 8KB/12KB 匿名 `r-xp` 的最后来源，漏登记会残留。
 - **81（libffi 收口）**：`scripts/81-libffi-exec-memfd.py` 修改 `scripts/74-libffi-memfd-wx.sh` 的 libffi code mapping 为 RW `mmap` + `mprotect` RX，并在 Gum JS core 的 `ffi_closure_alloc()` 返回后补 harden 调用，保留 data/code 别名。`81` 单独存在，避免和 79/80 的门禁混在一起调试。
 
 ## 接入位置
