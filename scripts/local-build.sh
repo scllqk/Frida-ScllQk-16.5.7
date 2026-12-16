@@ -79,6 +79,9 @@ python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod
 python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod --check
 python3 scripts/76-bootstrap-wx-split.py src/frida-mod
 python3 scripts/76-bootstrap-wx-split.py src/frida-mod --check
+# 79：Gum mprotect 收口点，把 Java bridge 的匿名 RW→可执行页改成 memfd-backed
+python3 scripts/79-exec-mprotect-memfd.py src/frida-mod
+python3 scripts/79-exec-mprotect-memfd.py src/frida-mod --check
 
 echo "==> [4/6] 编译 + libffi memfd 化 + 重链接"
 bash scripts/20-build-native.sh android-arm64

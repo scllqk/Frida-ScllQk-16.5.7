@@ -16,11 +16,11 @@ Release 发布 server / gadget 两件套 + 一个 KSU 补丁模块（agent 只�
 ```
 第一次构建（server / agent / gadget 基础版）：
 00-fetch-source → 10-source-mod → 38-relabel-internal → 17-skip-selinux-write
-              → 15-rename-meson-refs → 20-build → 34/34b/50 → make
+              → 15-rename-meson-refs → 75/76 → 79 → 20-build → 34/34b/50 → make
               → 30-postbuild(31/32/33/35/36) → 39/41 → 49
 
 第二次构建（只出 gadget 强化版，47-build-gadget-extra.sh）：
-重铺源码 → 10 → 38 → 45(B1-B3/D1) → 17 → 15 → 20-build → 34/34b/50
+重铺源码 → 10 → 38 → 79 → 45(B1-B3/D1) → 17 → 15 → 20-build → 34/34b/50
               → 30-postbuild → 39 → 41 → 46(gtypes) → dist/scllqk-gadget.so
 
 37-gen-sepolicy → Release（server + gadget + zip）
