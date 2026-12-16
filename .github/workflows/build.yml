@@ -311,14 +311,15 @@ jobs:
           bash scripts/74-libffi-memfd-wx.sh
           # 只加 link map，不改链接语义：用来确认 ffi_closure_alloc 的真实提供者
           python3 - <<'PY'
-          import pathlib, sys
+          import pathlib, re, sys
           p = pathlib.Path('src/frida-mod/build/build.ninja')
           s = p.read_text()
-          needle = '-o subprojects/frida-core/lib/agent/libbwvsqwb.so '
-          if needle not in s:
-              sys.exit('agent link line not found')
-          s = s.replace(needle, needle + '-Wl,-Map,/tmp/agent.map ', 1)
-          p.write_text(s)
+          s2, n = re.subn(
+              r'(-o\s+subprojects/frida-core/lib/agent/libbwvsqwb\.so)',
+              r'\1 -Wl,-Map,/tmp/agent.map', s, count=1)
+          if n != 1:
+              sys.exit('agent link line not found (%d)' % n)
+          p.write_text(s2)
           print('agent link map enabled')
           PY
           bash scripts/90-build-make.sh
