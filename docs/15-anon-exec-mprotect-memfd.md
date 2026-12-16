@@ -31,15 +31,13 @@ Memory.patchCode(...);            // gum_try_mprotect(..., RWX)
 真实 VMA 保护仍是调用方请求的值；改变的只是 backing store。文件映射加执行权限走
 `mmap` 而不是 `mprotect`，避免 Android 的 `file:execmod` neverallow。失败时 stderr 打印 `SCLDIAG-79-ANON-EXEC-MEMFD`，用于产物级 marker 校验。
 
-# 79（统一入口）：mprotect 收口 + JS 页登记 + libffi closure 页收口
+# 79 / 80 / 81 三个脚本分开执行
 
-`scripts/79-exec-mprotect-memfd.py` 是唯一脚本，一次执行完成三部分：
+workflow、`local-build.sh`、`47-build-gadget-extra.sh` 都按顺序调用，每个都跑 `--check`：
 
-- **79 收口**：`gum_try_mprotect()` 中纯匿名页转可执行时，复制页内容到 `memfd("jit-cache")` 并 `MAP_FIXED` 原地重映射。
-- **80 范围**：`gummemory-priv.h` 暴露登记接口；`gumquickmemory.c` / `gumv8memory.cpp` 的 `Memory.alloc` 页在分配成功后登记；mprotect gate 只处理已登记范围，spawn/bootstrap 不再误伤。
-- **81 libffi**：74 的 libffi `closures.c` / `tramp.c` 代码映射由直接 `PROT_EXEC` 改为 RW `mmap` + `mprotect` RX，保留 data/code 别名；Gum JS core 在 `ffi_closure_alloc()` 返回后对代码页所在匿名 `r-xp` VMA 再兜底 remap。
-
-旧的 `scripts/80-exec-mprotect-jsheap-scope.py` 已被合并，workflow 不再调用。之前 79 无限定直连 memfd 误伤 spawn/Zymbiote 的原因与 80 的收窄理由保留于此；81 处理的是 libffi 静态 trampoline 留下的两页，不能靠放宽 79 解决。
+- **79（mprotect 收口）**：`gum_try_mprotect()` 中匿名 RW 页转可执行时，复制页内容到 `memfd("jit-cache")` 并 `MAP_FIXED` 原地重映射。
+- **80（JS 页范围）**：`gummemory-priv.h` 暴露登记接口；`gumquickmemory.c` / `gumv8memory.cpp` 的 `Memory.alloc` 页在分配成功后登记；mprotect gate 只处理已登记范围，spawn/bootstrap 不再误伤。门禁不再读进程内 `/proc/self/maps`（proccloak 会过滤），只信任 registry。
+- **81（libffi 收口）**：`scripts/81-libffi-exec-memfd.py` 修改 `scripts/74-libffi-memfd-wx.sh` 的 libffi code mapping 为 RW `mmap` + `mprotect` RX，并在 Gum JS core 的 `ffi_closure_alloc()` 返回后补 harden 调用，保留 data/code 别名。`81` 单独存在，避免和 79/80 的门禁混在一起调试。
 
 ## 接入位置
 
