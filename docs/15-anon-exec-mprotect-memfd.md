@@ -29,8 +29,19 @@ Memory.patchCode(...);            // gum_try_mprotect(..., RWX)
 6. 任一步失败都回退原来的 `mprotect`，不阻塞功能。
 
 真实 VMA 保护仍是调用方请求的值；改变的只是 backing store。文件映射加执行权限走
-`mmap` 而不是 `mprotect`，避免 Android 的 `file:execmod` neverallow。失败时
-stderr 打印 `SCLDIAG-79-ANON-EXEC-MEMFD`，用于产物级 marker 校验。
+`mmap` 而不是 `mprotect`，避免 Android 的 `file:execmod` neverallow。失败时 stderr 打印 `SCLDIAG-79-ANON-EXEC-MEMFD`，用于产物级 marker 校验。
+
+## 80：把 79 收窄到 JS `Memory.alloc` 页
+
+79 实测误伤 spawn/Zymbiote：bootstrap/loader 也会 mprotect 匿名页，被 79 改成 memfd-backed 后 spawn gate 失败并导致整机重启。
+
+`scripts/80-exec-mprotect-jsheap-scope.py` 在 79 之上加一层范围判定：
+
+- 在 `gummemory-priv.h` 暴露 `scl_anon_exec_register()` / `scl_anon_exec_is_registered()`；
+- `gumquickmemory.c` 与 `gumv8memory.cpp` 的 `Memory.alloc` 页分支在分配成功后登记页范围；
+- `gum_try_mprotect()` 只有在目标页已登记、且仍是纯匿名 VMA 时才走 79 的 memfd 重映射。
+
+79 没有被注释，memfd 重映射逻辑仍在；80 只是把触发条件从“所有匿名页”收窄为“JS 脚本显式申请过的页”。spawn/bootstrap 不经过 `Memory.alloc`，因此不会再被改 backing。
 
 ## 接入位置
 

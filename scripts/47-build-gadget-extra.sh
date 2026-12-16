@@ -33,6 +33,8 @@ python3 scripts/38-relabel-internal.py src/frida-mod --identity "$IDENTITY"
 # 79：gadget 第二趟同样需要 Gum mprotect 收口补丁，避免产物之间行为分叉
 python3 scripts/79-exec-mprotect-memfd.py src/frida-mod
 python3 scripts/79-exec-mprotect-memfd.py src/frida-mod --check
+python3 scripts/80-exec-mprotect-jsheap-scope.py src/frida-mod
+python3 scripts/80-exec-mprotect-jsheap-scope.py src/frida-mod --check
 
 echo "==> [3/9] gadget 专属行为层（45：B1-B3 + D1）"
 python3 scripts/45-gadget-extra-source.py src/frida-mod
