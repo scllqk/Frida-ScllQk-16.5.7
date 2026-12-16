@@ -541,7 +541,7 @@ gum_on_ffi_allocate (void * base_address,
             ),
             (
                 '''        "const char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\n"''',
-                '''        "const char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\nvoid scl_anon_exec_harden_range (void * address, size_t size);\\n\\n"''',
+                '''        "#include <stddef.h>\\n\\nconst char scllqk_trampoline_memfd_marker[] = \\"scllqk-tramp-memfd\\";\\n\\nvoid scl_anon_exec_harden_range (void * address, size_t size);\\n\\n"''',
             ),
             (
                 'ninja -C "$BUILD_ROOT-$arch" >/dev/null\n',
