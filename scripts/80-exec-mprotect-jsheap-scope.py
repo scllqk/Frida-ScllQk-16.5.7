@@ -87,12 +87,10 @@ scl_anon_exec_is_registered (gconstpointer address, gsize size)
             ),
             (
                 """  if ((posix_prot & PROT_EXEC) != 0 &&
-      scl_anon_exec_range_is_anonymous (aligned_address, aligned_size) &&
       scl_anon_exec_remap (aligned_address, aligned_size, posix_prot))
 """,
                 """  if ((posix_prot & PROT_EXEC) != 0 &&
       scl_anon_exec_is_registered (aligned_address, aligned_size) &&
-      scl_anon_exec_range_is_anonymous (aligned_address, aligned_size) &&
       scl_anon_exec_remap (aligned_address, aligned_size, posix_prot))
 """,
             ),

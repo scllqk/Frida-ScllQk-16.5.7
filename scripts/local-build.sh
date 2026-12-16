@@ -79,9 +79,13 @@ python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod
 python3 scripts/75-bootstrap-memfd-wx.py src/frida-mod --check
 python3 scripts/76-bootstrap-wx-split.py src/frida-mod
 python3 scripts/76-bootstrap-wx-split.py src/frida-mod --check
-# 79：唯一入口 —— Gum mprotect 收口 + JS 页登记 + libffi closure 页收口
+# 79/80/81 分开跑：mprotect 收口 / JS 页登记 / libffi 收口
 python3 scripts/79-exec-mprotect-memfd.py src/frida-mod
 python3 scripts/79-exec-mprotect-memfd.py src/frida-mod --check
+python3 scripts/80-exec-mprotect-jsheap-scope.py src/frida-mod
+python3 scripts/80-exec-mprotect-jsheap-scope.py src/frida-mod --check
+python3 scripts/81-libffi-exec-memfd.py src/frida-mod
+python3 scripts/81-libffi-exec-memfd.py src/frida-mod --check
 
 echo "==> [4/6] 编译 + libffi memfd 化 + 重链接"
 bash scripts/20-build-native.sh android-arm64
