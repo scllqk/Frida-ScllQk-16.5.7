@@ -309,24 +309,17 @@ jobs:
           # 74 现在是外科式替换原 archive 的 closures.c.o / tramp.c.o，
           # 不再需要 whole-archive 链接 hack。
           bash scripts/74-libffi-memfd-wx.sh
-          # 只加 link map，不改链接语义：用来确认 ffi_closure_alloc 的真实提供者
-          python3 - <<'PY'
-          import pathlib, re, sys
-          p = pathlib.Path('src/frida-mod/build/build.ninja')
-          s = p.read_text()
-          s2, n = re.subn(
-              r'(-o\s+\S*libbwvsqwb\.so)',
-              r'\1 -Wl,-Map,/tmp/agent.map', s, count=1)
-          if n != 1:
-              sys.exit('agent link line not found (%d)' % n)
-          p.write_text(s2)
-          print('agent link map enabled')
-          PY
           bash scripts/90-build-make.sh
-          echo '--- ffi_closure_alloc providers ---'
-          grep -nE 'ffi_closure_alloc|open_temp_exec_file_opts|closures\.c\.o' /tmp/agent.map | head -40 || true
-          echo '--- patched member strings ---'
-          "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" p src/frida-mod/deps/sdk-android-arm64/lib/libffi.a closures.c.o | strings | grep -E 'jit-cache|SCLDIAG-74|LIBFFI_TMPDIR|libffi' | head -20 || true
+          echo '--- SDK libffi.a symbols ---'
+          NM="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          AR="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          "$NM" src/frida-mod/deps/sdk-android-arm64/lib/libffi.a 2>/dev/null | grep -E 'ffi_closure_alloc|open_temp_exec_file_memfd|open_temp_exec_file_opts' | head -20 || true
+          echo '--- patched closures.c.o strings ---'
+          "$AR" p src/frida-mod/deps/sdk-android-arm64/lib/libffi.a closures.c.o 2>/dev/null | strings | grep -E 'jit-cache|SCLDIAG-74|LIBFFI_TMPDIR|libffi' | head -20 || true
+          echo '--- gum archive ffi providers ---'
+          "$NM" src/frida-mod/build/subprojects/frida-gum/gum/libfrida-gum-1.0.a 2>/dev/null | grep -E 'ffi_closure_alloc|open_temp_exec_file_opts' | head -20 || true
+          echo '--- gumjs archive ffi providers ---'
+          "$NM" src/frida-mod/build/subprojects/frida-gum/bindings/gumjs/libfrida-gumjs-1.0.a 2>/dev/null | grep -E 'ffi_closure_alloc|open_temp_exec_file_opts' | head -20 || true
 
       - name: diag agent libffi link source
         run: |
