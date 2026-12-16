@@ -491,7 +491,11 @@ def main() -> int:
 
     ok = True
     for rel, pairs in PATCHES:
-        matches = list(args.tree.rglob(rel))
+        if rel.startswith("scripts/"):
+            candidates = [p / rel for p in args.tree.parents] + [args.tree / rel]
+        else:
+            candidates = list(args.tree.rglob(rel))
+        matches = [p for p in candidates if p.exists()]
         if len(matches) != 1:
             print(f"[fail] expected one {rel}, got {len(matches)}", file=sys.stderr)
             return 1
