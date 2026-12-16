@@ -40,6 +40,13 @@ python3 scripts/17-skip-selinux-write.py src/frida-mod --check
 python3 scripts/15-rename-meson-refs.py src/frida-mod
 
 echo "==> [5/9] 编译"
+# 源码类 memfd 补丁必须在 20 编译之前应用；否则只能靠增量 make 补救。
+for p in 62-memfd-code-pages.py 63-patch-code-restore-rx.py \
+         64-memfd-deflector-thunk.py 66-memfd-interceptor-thunks.py \
+         65-interceptor-restore-rx.py; do
+  python3 "scripts/$p" src/frida-mod
+  python3 "scripts/$p" src/frida-mod --check
+done
 bash scripts/20-build-native.sh "$HOST"
 # 20 在这里重新部署全新 SDK，会把第一阶段 74 打好的 libffi.a 覆盖回原版。
 # 47 产出的 gadget/agent/server 才是最终 artifact，所以必须在本次 SDK

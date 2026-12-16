@@ -548,6 +548,9 @@ jobs:
         run: |
           mkdir -p dist
           cp out/scllqk-server dist/
+          # agent.so 同样必须在 47 之前收进 dist/：47 会重编出一份没跑
+          # 62/63/64/65/66 名字层与 Gum memfd 补丁的 agent，artifact 绝不能用它。
+          cp out/scllqk-agent.so dist/
           # agent.so 不再随 Release 发布：它没有独立入口（没有 listen/协议层），
           # 只能被 server 通过 --asset-root/agent-path 加载，普通部署用不到。
           # 仍留在 workflow artifact 里（见下方 Upload artifacts），供 A/B 与审计。
@@ -596,7 +599,6 @@ jobs:
           name: scllqk-frida-${{ inputs.target_host || 'android-arm64' }}-${{ github.run_id }}
           path: |
             dist/
-            out/scllqk-agent.so
           retention-days: 1
 
       - name: Release
