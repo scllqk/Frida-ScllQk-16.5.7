@@ -21,6 +21,7 @@ HELPER_ANCHOR = r'''  remapped = mmap (address, size, prot, MAP_SHARED | MAP_FIX
     fprintf (stderr, "[SCLDIAG-79-ANON-EXEC-MEMFD] MAP_FIXED failed\n");
     return FALSE;
   }
+  scl_anon_exec_note_remapped (address, size);
   return TRUE;
 }
 '''

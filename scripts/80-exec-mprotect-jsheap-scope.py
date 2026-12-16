@@ -37,6 +37,8 @@ static SclAnonExecRange scl_anon_exec_registry[SCL_ANON_EXEC_REGISTRY_MAX];
 static guint scl_anon_exec_registry_cursor = 0;
 G_LOCK_DEFINE_STATIC (scl_anon_exec_registry);
 
+G_GNUC_INTERNAL void scl_anon_exec_forget_remapped (gpointer address, gsize size);
+
 G_GNUC_INTERNAL void
 scl_anon_exec_register (gpointer address, gsize size)
 {
@@ -47,6 +49,7 @@ scl_anon_exec_register (gpointer address, gsize size)
 
   start = (guintptr) address;
   end = start + size;
+  scl_anon_exec_forget_remapped (address, size);
 
   G_LOCK (scl_anon_exec_registry);
   scl_anon_exec_registry[scl_anon_exec_registry_cursor].start = start;
@@ -93,6 +96,19 @@ scl_anon_exec_is_registered (gconstpointer address, gsize size)
       scl_anon_exec_is_registered (aligned_address, aligned_size) &&
       scl_anon_exec_remap (aligned_address, aligned_size, posix_prot))
 """,
+            ),
+        ],
+    ),
+    (
+        "bindings/gumjs/gumcmodule.c",
+        [
+            (
+                "#include <gum/gum.h>\n",
+                "#include <gum/gum.h>\n\n/* scl64-80-jsheap-scope */\nvoid scl_anon_exec_register (gpointer address, gsize size);\n",
+            ),
+            (
+                "  base = gum_memory_allocate (NULL, size, page_size, GUM_PAGE_RW);\n",
+                "  base = gum_memory_allocate (NULL, size, page_size, GUM_PAGE_RW);\n  scl_anon_exec_register (base, size);\n",
             ),
         ],
     ),
