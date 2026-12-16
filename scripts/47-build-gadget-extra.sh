@@ -43,7 +43,7 @@ echo "==> [5/9] 编译"
 # 源码类 memfd 补丁必须在 20 编译之前应用；否则只能靠增量 make 补救。
 for p in 62-memfd-code-pages.py 63-patch-code-restore-rx.py \
          64-memfd-deflector-thunk.py 66-memfd-interceptor-thunks.py \
-         65-interceptor-restore-rx.py; do
+         65-interceptor-restore-rx.py 75-memfd-exec-page-allocator.py; do
   python3 "scripts/$p" src/frida-mod
   python3 "scripts/$p" src/frida-mod --check
 done

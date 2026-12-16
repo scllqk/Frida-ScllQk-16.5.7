@@ -126,6 +126,11 @@ jobs:
         run: |
           python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod
           python3 scripts/66-memfd-interceptor-thunks.py src/frida-mod --check
+          # 把 Gum POSIX 后端所有带 PROT_EXEC 的分配统一改成 memfd-backed；
+          # 62/64/66 只覆盖各自的调用点，Java bridge 直接走 gum_memory_allocate
+          # 的代码页仍是匿名 r-xp。
+          python3 scripts/75-memfd-exec-page-allocator.py src/frida-mod
+          python3 scripts/75-memfd-exec-page-allocator.py src/frida-mod --check
 
       - name: Name agent memfd jit-cache (map_files camouflage)
         # 05f: /proc/self/map_files shows the agent memfd by identity name
