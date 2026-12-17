@@ -27,9 +27,18 @@ mprotect 失败时退回 `mmap(MAP_FIXED, RWX)` 并重写代码 —— 注入绝
 """
 import sys
 import pathlib
+import json
 
 MARK = "scllqk: anonymous bootstrap W^X split"
 REL = "subprojects/frida-core/src/linux/scllqk-helper-backend.vala"
+
+RCB_NAME = "BQvppnxs"
+
+
+def load_identity(path):
+    global RCB_NAME
+    roots = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))["roots"]
+    RCB_NAME = "B" + roots["rcb"].capitalize()
 
 
 class PatchError(RuntimeError):
@@ -170,8 +179,7 @@ if (!bootstrap_result.memfd_backed && bootstrap_result.anon_wx) {
 
     # 11. 两个远端调用辅助方法
     i = one(lines, "public async void deallocate_memory (uint64 munmap_impl", label="deallocate_memory 定义")
-    lines[i: i] = block(indent_of(lines[i]), """
-/* %s */
+    helper_block = ("""/* %s */
 public async void remap_anon_memory (uint64 mmap_impl, uint64 address, size_t size, int prot,
 		Cancellable? cancellable) throws Error, IOError {
 	var builder = new BQvppnxs (mmap_impl, saved_regs);
@@ -203,7 +211,8 @@ public async void protect_memory (uint64 mprotect_impl, uint64 address, size_t s
 		throw new Error.NOT_SUPPORTED ("mprotect failed: %%ld".printf ((long) res.return_value));
 }
 
-""" % MARK)
+""" % MARK).replace("BQvppnxs", RCB_NAME)
+    lines[i: i] = block(indent_of(lines[i]), helper_block)
 
     path.write_text("".join(lines))
     print("==> 76 已应用：%d 处改动" % 11)
@@ -215,6 +224,8 @@ def main():
         raise SystemExit("usage: %s <frida-mod> [--check]" % sys.argv[0])
     root = pathlib.Path(sys.argv[1])
     check = "--check" in sys.argv[2:]
+    if "--identity" in sys.argv[2:]:
+        load_identity(sys.argv[sys.argv.index("--identity") + 1])
     try:
         return apply(root, check)
     except PatchError as e:
