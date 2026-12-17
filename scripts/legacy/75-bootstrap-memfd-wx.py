@@ -35,11 +35,27 @@ InjectSession（子类），子类字段父类看不见 —— 所以 fd 通过 
     python3 scripts/legacy/75-bootstrap-memfd-wx.py src/frida-mod
     python3 scripts/legacy/75-bootstrap-memfd-wx.py src/frida-mod --check
 """
-import sys, pathlib
+import sys, pathlib, json
 
 MARK = "scllqk: memfd-backed helper bootstrap region"
 REL = "subprojects/frida-core/src/linux/scllqk-helper-backend.vala"
 T = "\t"
+
+# 类私有名由 10-source-mod.py 依 identity 随机化；旧脚本里写死的是某一版词根。
+# 运行时用当前 identity 重算，避免对某次构建产物的硬编码依赖。
+INJECT_NAME = "IBsjcshv"
+RCB_NAME = "BQvppnxs"
+
+
+def load_identity(path):
+    global INJECT_NAME, RCB_NAME
+    roots = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))["roots"]
+    INJECT_NAME = "I" + roots["inject"].capitalize()
+    RCB_NAME = "B" + roots["rcb"].capitalize()
+
+
+def fix_names(text):
+    return text.replace("IBsjcshv", INJECT_NAME).replace("BQvppnxs", RCB_NAME)
 
 
 def L(n, text=""):
@@ -51,6 +67,8 @@ def main():
         raise SystemExit("usage: %s <frida-mod> [--check]" % sys.argv[0])
     root = pathlib.Path(sys.argv[1])
     check = "--check" in sys.argv[2:]
+    if "--identity" in sys.argv[2:]:
+        load_identity(sys.argv[sys.argv.index("--identity") + 1])
 
     path = root / REL
     if not path.is_file():
@@ -79,6 +97,7 @@ def main():
 
     def sub(old, new, tag):
         nonlocal src
+        old, new = fix_names(old), fix_names(new)
         n = src.count(old)
         if n != 1:
             raise SystemExit("%s: expected 1 occurrence, found %d" % (tag, n))

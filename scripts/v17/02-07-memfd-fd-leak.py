@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _kit import main
 
-STEPS = [{'name': '75-bootstrap-memfd-wx.py', 'args': ['{tree}'], 'phase': 'pre'}, {'name': '76-bootstrap-wx-split.py', 'args': ['{tree}'], 'phase': 'pre'}, {'name': '62-memfd-code-pages.py', 'args': ['{tree}'], 'phase': 'pre'}]
+STEPS = [{'name': '75-bootstrap-memfd-wx.py', 'args': ['{tree}', '--identity', '{identity}'], 'phase': 'pre'}, {'name': '76-bootstrap-wx-split.py', 'args': ['{tree}', '--identity', '{identity}'], 'phase': 'pre'}, {'name': '62-memfd-code-pages.py', 'args': ['{tree}'], 'phase': 'pre'}]
 REASON = ''
 
 if __name__ == "__main__":
