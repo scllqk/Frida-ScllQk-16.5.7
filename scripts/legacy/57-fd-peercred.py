@@ -141,7 +141,7 @@ def main() -> int:
         print("  [ok] agent-glue.c fd peercred hook appended")
 
     if INSTALL not in v:
-        extern_anchor = '\t[CCode (cname = "agent_linker_filter_install")]'
+        extern_anchor = '\t[CCode (cname = "agent_linker_filter_remove")]'
         extern_block = (
             '\t[CCode (cname = "agent_fd_peercred_install")]\n'
             '\tprivate extern static void install_fd_peercred_filter ();\n\n'
