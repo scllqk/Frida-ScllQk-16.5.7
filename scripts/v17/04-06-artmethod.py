@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _kit import main
 
-STEPS = [{'name': '34-patch-java-bridge.py', 'args': ['{tree}'], 'phase': 'java'}, {'name': '54-restore-art-flags.py', 'args': ['{tree}'], 'phase': 'java'}, {'name': '52-patch-arm64-interceptor.py', 'args': ['{tree}'], 'phase': 'java'}, {'name': '51-wrap-system-server-launch-timeout.py', 'args': ['{tree}'], 'phase': 'java'}]
+STEPS = [{'name': '34-patch-java-bridge.py', 'args': ['{tree}', '--identity', '{identity}'], 'phase': 'java'}, {'name': '54-restore-art-flags.py', 'args': ['{tree}'], 'phase': 'java'}, {'name': '52-patch-arm64-interceptor.py', 'args': ['{tree}'], 'phase': 'java'}, {'name': '51-wrap-system-server-launch-timeout.py', 'args': ['{tree}'], 'phase': 'java'}]
 REASON = ''
 
 if __name__ == "__main__":
