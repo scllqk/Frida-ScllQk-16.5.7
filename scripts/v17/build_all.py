@@ -13,6 +13,8 @@ Phases mirror the existing local-build.sh:
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import shlex
 import subprocess
 import sys
@@ -68,6 +70,13 @@ def main() -> int:
     args = ap.parse_args()
     tree = str(REPO / "src" / "frida-mod")
     dry = args.dry_run
+
+    # One global execution registry across all phase scripts: every legacy
+    # patcher runs at most once per build, even if several checklist rows
+    # reference it.  Non-idempotent patchers (10-source-mod.py etc.) need this.
+    state_path = REPO / "build-v17-executed.json"
+    os.environ["V17_EXEC_STATE"] = str(state_path)
+    state_path.write_text(json.dumps({"done": []}), encoding="utf-8")
 
     steps = []
     steps.append(("legacy", ["bash", str(LEGACY / "00-fetch-source.sh")]))

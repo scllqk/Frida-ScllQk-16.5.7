@@ -16,9 +16,9 @@
 | `02-07-memfd-fd-leak.py` | ② 内存映射 / memfd fd 泄漏 | 75-bootstrap-memfd-wx.py, 76-bootstrap-wx-split.py, 62-memfd-code-pages.py |
 | `02-08-linker-enum.py` | ② 内存映射 / linker 枚举 | 59-linker-unlink.py |
 | `02-09-runtime-strings.py` | ② 内存映射 / 运行时特征串扫描 | 30-postbuild-patch.sh, 49-patch-misc-strings.py |
-| `03-01-thread-name.py` | ③ 进程 FD / 线程名 | 10-source-mod.py, 38-relabel-internal.py, 39-patch-enum-nicks.py |
+| `03-01-thread-name.py` | ③ 进程 FD / 线程名 | 38-relabel-internal.py, 39-patch-enum-nicks.py |
 | `03-02-peercred.py` | ③ 进程 FD / SO_PEERCRED | 57-fd-peercred.py |
-| `03-03-proc-net-tcp.py` | ③ 进程 FD / /proc/net/tcp·tcp6 | 10-source-mod.py |
+| `03-03-proc-net-tcp.py` | ③ 进程 FD / /proc/net/tcp·tcp6 | —（KPM/行为层） |
 | `03-04-netlink-diag.py` | ③ 进程 FD / netlink sock_diag | —（KPM/行为层） |
 | `03-05-server-fds.py` | ③ 进程 FD / server fd 0·1·2 | —（KPM/行为层） |
 | `03-06-thread-pc-stack.py` | ③ 进程 FD / 线程 PC·调用栈 | 78-interceptor-commit-shadow.py |
@@ -29,7 +29,7 @@
 | `04-05-got-plt.py` | ④ 代码完整性 / GOT·PLT 指向隐藏 agent | 59-linker-unlink.py |
 | `04-06-artmethod.py` | ④ 代码完整性 / ArtMethod flags·entry·method_integrity | 34-patch-java-bridge.py, 54-restore-art-flags.py, 52-patch-arm64-interceptor.py, 51-wrap-system-server-launch-timeout.py |
 | `05-01-transport-identity.py` | ⑤ 网络字符串 / 默认端口·进程名 | 36-identity-config.py, 10-source-mod.py |
-| `05-02-proc-net-tcp.py` | ⑤ 网络字符串 / /proc/net/tcp | 10-source-mod.py |
+| `05-02-proc-net-tcp.py` | ⑤ 网络字符串 / /proc/net/tcp | —（KPM/行为层） |
 | `05-03-netlink.py` | ⑤ 网络字符串 / netlink sock_diag | —（KPM/行为层） |
 | `05-04-frida-rpc.py` | ⑤ 网络字符串 / 运行时 frida:rpc | 30-postbuild-patch.sh, 49-patch-misc-strings.py |
 | `05-05-dbus-auth.py` | ⑤ 网络字符串 / D-Bus AUTH EXTERNAL·NEGOTIATE | 30-postbuild-patch.sh |

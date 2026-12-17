@@ -10,8 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _kit import main
 
-STEPS = [{'name': '10-source-mod.py', 'args': ['{tree}', '--identity', '{identity}'], 'phase': 'pre'}]
-REASON = '端口改到非 27042；读取 EACCES 由沙箱保证'
+STEPS = []
+REASON = '端口改到非 27042（10-source-mod.py 已在 05-01 执行）；读取 EACCES 由沙箱保证'
 
 if __name__ == "__main__":
     raise SystemExit(main(STEPS, '③ 进程 FD / /proc/net/tcp·tcp6', REASON))

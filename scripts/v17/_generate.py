@@ -29,9 +29,9 @@ ROWS = [
 ("02-08-linker-enum.py", "② 内存映射 / linker 枚举", ["59-linker-unlink.py"], ""),
 ("02-09-runtime-strings.py", "② 内存映射 / 运行时特征串扫描", [{"name": "30-postbuild-patch.sh", "args": ["--identity", "{identity}"], "check": False}, {"name": "49-patch-misc-strings.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-p6.json"]}], ""),
 
-("03-01-thread-name.py", "③ 进程 FD / 线程名", ["10-source-mod.py", "38-relabel-internal.py", "39-patch-enum-nicks.py"], ""),
+("03-01-thread-name.py", "③ 进程 FD / 线程名", ["38-relabel-internal.py", "39-patch-enum-nicks.py"], "10-source-mod.py 在 05-01 已执行（非幂等，不重复）"),
 ("03-02-peercred.py", "③ 进程 FD / SO_PEERCRED", ["57-fd-peercred.py"], ""),
-("03-03-proc-net-tcp.py", "③ 进程 FD / /proc/net/tcp·tcp6", ["10-source-mod.py"], "端口改到非 27042；读取 EACCES 由沙箱保证"),
+("03-03-proc-net-tcp.py", "③ 进程 FD / /proc/net/tcp·tcp6", [], "端口改到非 27042（10-source-mod.py 已在 05-01 执行）；读取 EACCES 由沙箱保证"),
 ("03-04-netlink-diag.py", "③ 进程 FD / netlink sock_diag", [], "seccomp 沙箱返回 EPERM；无编译侧补丁"),
 ("03-05-server-fds.py", "③ 进程 FD / server fd 0·1·2", [], "部署约定：fd0=/dev/null，fd1/2=日志"),
 ("03-06-thread-pc-stack.py", "③ 进程 FD / 线程 PC·调用栈", ["78-interceptor-commit-shadow.py"], "影子页由 wxshadow 提供"),
@@ -44,7 +44,7 @@ ROWS = [
 ("04-06-artmethod.py", "④ 代码完整性 / ArtMethod flags·entry·method_integrity", ["34-patch-java-bridge.py", {"name": "54-restore-art-flags.py", "args": ["{tree}"]}, "52-patch-arm64-interceptor.py", "51-wrap-system-server-launch-timeout.py"], ""),
 
 ("05-01-transport-identity.py", "⑤ 网络字符串 / 默认端口·进程名", [{"name": "36-identity-config.py", "args": ["--out", "{identity}"], "check": False}, "10-source-mod.py"], ""),
-("05-02-proc-net-tcp.py", "⑤ 网络字符串 / /proc/net/tcp", ["10-source-mod.py"], ""),
+("05-02-proc-net-tcp.py", "⑤ 网络字符串 / /proc/net/tcp", [], "端口改到非 27042（10-source-mod.py 已在 05-01 执行，全局去重）"),
 ("05-03-netlink.py", "⑤ 网络字符串 / netlink sock_diag", [], "沙箱 EPERM；无编译侧补丁"),
 ("05-04-frida-rpc.py", "⑤ 网络字符串 / 运行时 frida:rpc", [{"name": "30-postbuild-patch.sh", "args": ["--identity", "{identity}"], "check": False}, {"name": "49-patch-misc-strings.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-p6.json"]}], ""),
 ("05-05-dbus-auth.py", "⑤ 网络字符串 / D-Bus AUTH EXTERNAL·NEGOTIATE", [{"name": "30-postbuild-patch.sh", "args": ["--identity", "{identity}"], "check": False}], ""),
