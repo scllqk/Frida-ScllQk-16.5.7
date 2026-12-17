@@ -117,7 +117,7 @@ done
 # GumInvocationContext 等是 C 类型，不能删；32 已保护这些 span）。
 python3 - <<'PY'
 import pathlib, re, sys
-sys.path.insert(0, "../scripts")
+sys.path.insert(0, "../scripts/legacy")
 from cmodule_spans import cmodule_source_spans
 bad = 0
 for f in ("scllqk-server", "scllqk-agent.so", "scllqk-gadget.so"):
