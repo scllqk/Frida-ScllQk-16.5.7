@@ -74,7 +74,7 @@ PHASE = {
 }
 
 IDENTITY_REQUIRED = {"10-source-mod.py", "34-patch-java-bridge.py", "38-relabel-internal.py",
-                     "75-bootstrap-memfd-wx.py", "76-bootstrap-wx-split.py"}
+                     "39-patch-enum-nicks.py", "75-bootstrap-memfd-wx.py", "76-bootstrap-wx-split.py"}
 
 def normalize(steps):
     out = []
