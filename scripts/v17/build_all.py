@@ -27,6 +27,7 @@ V17 = HERE
 
 PRE = [
     "05-01-transport-identity.py",
+    "01-04-dlsym-sigaction.py",  # 58-libc-text-shadow.py is phase=pre here
     "01-02-sigaction-query.py", "01-03-raw-syscall-rtsigaction.py",
     "01-05-sigtrap-delivery.py", "02-01-agent-memfd-name.py",
     "02-04-named-wx.py", "02-05-java-bridge-exec-pages.py",
