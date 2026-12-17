@@ -66,13 +66,10 @@
 		}
 
 		private static void diag (string message) {
-			try {
-				var stream = FileStream.open ("/data/local/tmp/zymdiag", "a");
-				if (stream != null) {
-					stream.puts (message + "\n");
-					stream.flush ();
-				}
-			} catch (FileError e) {
+			var stream = FileStream.open ("/data/local/tmp/zymdiag", "a");
+			if (stream != null) {
+				stream.puts (message + "\n");
+				stream.flush ();
 			}
 		}
 
@@ -89,7 +86,10 @@
 			resume_spawn.clear ();
 
 			if (server_socket != null) {
-				server_socket.close ();
+				try {
+					server_socket.close ();
+				} catch (GLib.Error e) {
+				}
 				server_socket = null;
 			}
 
@@ -301,19 +301,15 @@
 
 		private class ZymbiotePrepResult : Object {
 			public ProcessMemory process_memory;
-			public bool already_patched;
 
 			public uint64 setargv0_slot;
-			public uint8[] original_setargv0_ptr;
 			public uint8[] replaced_setargv0_ptr;
 
 			public uint64 setcontext_slot;
-			public uint8[] original_setcontext_ptr;
 			public uint8[] replaced_setcontext_ptr;
 
 			public uint8[] payload_data;
 			public uint64 payload_base;
-			public uint64 payload_size;
 		}
 
 		private static ZymbiotePrepResult prepare_zymbiote_injection (uint pid, string server_name) throws Error, IOError {
@@ -452,16 +448,12 @@
 
 			return new ZymbiotePrepResult () {
 				process_memory = process_memory,
-				already_patched = already_patched,
 				setargv0_slot = setargv0_slot,
-				original_setargv0_ptr = original_setargv0_ptr,
 				replaced_setargv0_ptr = replaced_setargv0_ptr,
 				setcontext_slot = setcontext_slot,
-				original_setcontext_ptr = encode_pointer (original_setcontext),
 				replaced_setcontext_ptr = encode_pointer (replacement_setcontext),
 				payload_data = payload,
 				payload_base = payload_base,
-				payload_size = payload_size,
 			};
 		}
 
@@ -586,7 +578,12 @@
 			}
 
 			var result = new Gee.ArrayList<ZMapEntry> ();
-			var re = new Regex ("^([0-9a-f]+)-([0-9a-f]+)\\s+(\\S+)\\s+([0-9a-f]+)\\s+\\S+\\s+\\d+\\s*(.*)$");
+			Regex re;
+			try {
+				re = new Regex ("^([0-9a-f]+)-([0-9a-f]+)\\s+(\\S+)\\s+([0-9a-f]+)\\s+\\S+\\s+\\d+\\s*(.*)$");
+			} catch (GLib.RegexError e) {
+				throw new Error.INVALID_ARGUMENT ("Invalid maps regex: %s", e.message);
+			}
 			foreach (var line in contents.split ("\n")) {
 				MatchInfo info;
 				if (!re.match (line, 0, out info))
@@ -817,7 +814,7 @@
 				public uint8[] original;
 			}
 
-			public void apply (uint8[] patch, ProcessMemory fd, uint64 address, uint8[]? original = null) {
+			public void apply (uint8[] patch, ProcessMemory fd, uint64 address, uint8[]? original = null) throws Error {
 				uint8[] old;
 				if (original != null)
 					old = original;
@@ -830,7 +827,7 @@
 				});
 			}
 
-			public void revert (ProcessMemory fd) {
+			public void revert (ProcessMemory fd) throws Error {
 				foreach (var e in entries)
 					fd.write (e.address, e.original);
 			}
@@ -849,7 +846,7 @@
 				input.byte_order = HOST_ENDIAN;
 			}
 
-			public async Hello read_hello (Cancellable? cancellable) throws Error, IOError {
+			public async Hello read_hello (Cancellable? cancellable) throws Error, IOError, GLib.Error {
 				var header = yield input.read_bytes_async (12, Priority.DEFAULT, cancellable);
 				if (header.get_size () != 12)
 					throw new Error.TRANSPORT ("Invalid zymbiote hello");
@@ -909,25 +906,6 @@
 					((uint32) data[offset + 2] << 16) |
 					((uint32) data[offset + 3] << 24);
 			}
-		}
-
-		private static bool process_has_pid (string process_name, uint pid) {
-			try {
-				string[] argv = { "/system/bin/pidof", process_name };
-				string output;
-				string errors;
-				int status;
-				GLib.Process.spawn_sync (null, argv, null, 0, null, out output, out errors, out status);
-				foreach (var part in output.strip ().split (" ")) {
-					if (part.length == 0)
-						continue;
-					if (uint.parse (part) == pid)
-						return true;
-				}
-			} catch (GLib.Error e) {
-				diag ("pidof error: " + e.message);
-			}
-			return false;
 		}
 
 		private async void handle_zymbiote_connections (Socket server_socket) {

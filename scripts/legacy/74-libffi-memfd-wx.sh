@@ -378,7 +378,7 @@ ar = '$LLVM_BIN/llvm-ar'
 strip = '$LLVM_BIN/llvm-strip'
 
 [built-in options]
-c_args = ['-DANDROID', '-fPIC', '-O2', '-ffunction-sections', '-fdata-sections'$5]
+c_args = ['-DANDROID', '-fPIC', '-O2', '-ffunction-sections', '-fdata-sections', '-Wno-deprecated-declarations'$5]
 c_link_args = ['-Wl,-z,relro', '-Wl,-z,noexecstack', '-Wl,--gc-sections']
 
 [properties]
@@ -394,7 +394,7 @@ EOF
 write_cross arm64 aarch64 aarch64 aarch64-linux-android21-clang ""
 # 32 位必须关掉 LFS：NDK r25 默认 _FILE_OFFSET_BITS=64，会把 mmap 重定向成
 # mmap64，而 API 21 的 32 位桩里没有这个符号 —— 链接时 undefined symbol。
-write_cross arm   arm     armv7-a armv7a-linux-androideabi21-clang ", '-D_FILE_OFFSET_BITS=32'"
+write_cross arm   arm     armv7-a armv7a-linux-androideabi21-clang ", '-U_FILE_OFFSET_BITS', '-D_FILE_OFFSET_BITS=32'"
 
 # ---------------------------------------------------------------------------
 # 4. 两个架构分别编译

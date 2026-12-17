@@ -374,9 +374,6 @@ if AGENT_LINKER_MARK not in vala_src:
     ns_anchor = "namespace Frida.Agent {"
     ns_block = ns_anchor + r"""
 
-	[CCode (cname = "agent_linker_filter_install")]
-	private extern static void install_linker_filter (string? agent_path, void *base, size_t size);
-
 	[CCode (cname = "agent_linker_filter_remove")]
 	private extern static void remove_linker_filter ();
 
