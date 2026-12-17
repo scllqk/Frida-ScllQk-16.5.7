@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _kit import main
 
-STEPS = [{'name': '39-patch-enum-nicks.py', 'args': ['{tree}', '--identity', '{identity}'], 'phase': 'post'}, {'name': '48-patch-gtypes-server.py', 'args': ['{server}', '{agent}', '--identity', '{identity}', '--map', '{dist}/gtypes-server.json', '--batch', 'p4'], 'phase': 'post'}]
+STEPS = [{'name': '39-patch-enum-nicks.py', 'args': ['{server}', '{agent}', '--identity', '{identity}'], 'phase': 'post'}, {'name': '48-patch-gtypes-server.py', 'args': ['{server}', '{agent}', '--identity', '{identity}', '--map', '{dist}/gtypes-server.json', '--batch', 'p4'], 'phase': 'post'}]
 REASON = ''
 
 if __name__ == "__main__":
