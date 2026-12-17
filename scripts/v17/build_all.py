@@ -80,6 +80,12 @@ def main() -> int:
 
     steps = []
     steps.append(("legacy", ["bash", str(LEGACY / "00-fetch-source.sh")]))
+    # identity must be generated with the requested seed, before any source mod.
+    ident_cmd = [sys.executable, str(LEGACY / "36-identity-config.py"),
+                 "--out", str(REPO / "build-identity.json")]
+    if args.seed:
+        ident_cmd += ["--seed", str(args.seed)]
+    steps.append(("legacy", ident_cmd))
     for n in PRE:
         steps.append(("v17", (n, "pre")))
     steps.append(("legacy", ["bash", str(LEGACY / "53-build-zymbiote.sh")]))

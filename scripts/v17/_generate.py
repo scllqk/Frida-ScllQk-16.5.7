@@ -43,7 +43,7 @@ ROWS = [
 ("04-05-got-plt.py", "④ 代码完整性 / GOT·PLT 指向隐藏 agent", ["59-linker-unlink.py"], ""),
 ("04-06-artmethod.py", "④ 代码完整性 / ArtMethod flags·entry·method_integrity", ["34-patch-java-bridge.py", {"name": "54-restore-art-flags.py", "args": ["{tree}"]}, "52-patch-arm64-interceptor.py", "51-wrap-system-server-launch-timeout.py"], ""),
 
-("05-01-transport-identity.py", "⑤ 网络字符串 / 默认端口·进程名", [{"name": "36-identity-config.py", "args": ["--out", "{identity}"], "check": False}, "10-source-mod.py"], ""),
+("05-01-transport-identity.py", "⑤ 网络字符串 / 默认端口·进程名", ["10-source-mod.py", "17-skip-selinux-write.py", "15-rename-meson-refs.py"], "identity 由 orchestrator 按 seed 生成；本项只执行源码层改名"),
 ("05-02-proc-net-tcp.py", "⑤ 网络字符串 / /proc/net/tcp", [], "端口改到非 27042（10-source-mod.py 已在 05-01 执行，全局去重）"),
 ("05-03-netlink.py", "⑤ 网络字符串 / netlink sock_diag", [], "沙箱 EPERM；无编译侧补丁"),
 ("05-04-frida-rpc.py", "⑤ 网络字符串 / 运行时 frida:rpc", [{"name": "30-postbuild-patch.sh", "args": ["--identity", "{identity}"], "check": False}, {"name": "49-patch-misc-strings.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-p6.json"]}], ""),
