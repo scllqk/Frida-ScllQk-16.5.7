@@ -72,12 +72,16 @@ PHASE = {
     "48-patch-gtypes-server.py": "post", "49-patch-misc-strings.py": "post",
 }
 
+IDENTITY_REQUIRED = {"10-source-mod.py", "34-patch-java-bridge.py", "38-relabel-internal.py"}
+
 def normalize(steps):
     out = []
     for s in steps:
         if isinstance(s, str):
             s = {"name": s, "args": ["{tree}"]}
         s = dict(s)
+        if s["name"] in IDENTITY_REQUIRED and "--identity" not in s.get("args", []):
+            s["args"] = list(s.get("args", [])) + ["--identity", "{identity}"]
         ph = PHASE.get(s["name"], "pre")
         s.setdefault("phases" if isinstance(ph, list) else "phase", ph)
         out.append(s)
