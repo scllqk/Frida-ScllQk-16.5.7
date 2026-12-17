@@ -29,7 +29,7 @@ ROWS = [
 ("02-08-linker-enum.py", "② 内存映射 / linker 枚举", ["59-linker-unlink.py"], ""),
 ("02-09-runtime-strings.py", "② 内存映射 / 运行时特征串扫描", [{"name": "30-postbuild-patch.sh", "args": ["--identity", "{identity}"], "check": False}, {"name": "49-patch-misc-strings.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-p6.json"]}], ""),
 
-("03-01-thread-name.py", "③ 进程 FD / 线程名", ["38-relabel-internal.py", "39-patch-enum-nicks.py"], "10-source-mod.py 在 05-01 已执行（非幂等，不重复）"),
+("03-01-thread-name.py", "③ 进程 FD / 线程名", ["38-relabel-internal.py", {"name": "39-patch-enum-nicks.py", "args": ["{server}", "{agent}", "--identity", "{identity}"]}], "10-source-mod.py 在 05-01 已执行（非幂等，不重复）"),
 ("03-02-peercred.py", "③ 进程 FD / SO_PEERCRED", ["57-fd-peercred.py"], ""),
 ("03-03-proc-net-tcp.py", "③ 进程 FD / /proc/net/tcp·tcp6", [], "端口改到非 27042（10-source-mod.py 已在 05-01 执行）；读取 EACCES 由沙箱保证"),
 ("03-04-netlink-diag.py", "③ 进程 FD / netlink sock_diag", [], "seccomp 沙箱返回 EPERM；无编译侧补丁"),
@@ -50,8 +50,8 @@ ROWS = [
 ("05-05-dbus-auth.py", "⑤ 网络字符串 / D-Bus AUTH EXTERNAL·NEGOTIATE", [{"name": "30-postbuild-patch.sh", "args": ["--identity", "{identity}"], "check": False}], ""),
 ("05-06-static-frida-strings.py", "⑤ 网络字符串 / 静态 frida·gum 保留类", [], "wire/API/CModule 契约串，设计性保留"),
 
-("06-01-gum-prefixes.py", "⑥ 字符串产物 / GUM_·subprojects·gumv8", ["39-patch-enum-nicks.py", {"name": "41-patch-source-paths.py", "args": ["{server}", "{agent}", "--identity", "{identity}"]}, {"name": "48-patch-gtypes-server.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-server.json", "--batch", "p4"]}], ""),
-("06-02-frida-prefix.py", "⑥ 字符串产物 / FRIDA_", ["39-patch-enum-nicks.py", {"name": "48-patch-gtypes-server.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-server.json", "--batch", "p4"]}], ""),
+("06-01-gum-prefixes.py", "⑥ 字符串产物 / GUM_·subprojects·gumv8", [{"name": "39-patch-enum-nicks.py", "args": ["{server}", "{agent}", "--identity", "{identity}"]}, {"name": "41-patch-source-paths.py", "args": ["{server}", "{agent}", "--identity", "{identity}"]}, {"name": "48-patch-gtypes-server.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-server.json", "--batch", "p4"]}], ""),
+("06-02-frida-prefix.py", "⑥ 字符串产物 / FRIDA_", [{"name": "39-patch-enum-nicks.py", "args": ["{server}", "{agent}", "--identity", "{identity}"]}, {"name": "48-patch-gtypes-server.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-server.json", "--batch", "p4"]}], ""),
 ("06-03-jdwp-dbg.py", "⑥ 字符串产物 / art::Dbg·JdwpAdbState", ["34b-drop-libart-hooks.py"], ""),
 ("06-04-gdbus-gmain.py", "⑥ 字符串产物 / gdbus·gmain", ["35-stealth-java-bridge-rename.py", {"name": "46-patch-gadget-gtypes.py", "args": ["{gadget}", "--identity", "{identity}"]}, {"name": "48-patch-gtypes-server.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-server.json", "--batch", "p4"]}], ""),
 ("06-05-known-plain.py", "⑥ 字符串产物 / frida:rpc·frida-agent·gum-js-loop", [{"name": "30-postbuild-patch.sh", "args": ["--identity", "{identity}"], "check": False}, {"name": "49-patch-misc-strings.py", "args": ["{server}", "{agent}", "--identity", "{identity}", "--map", "{dist}/gtypes-p6.json"]}], ""),
