@@ -129,13 +129,6 @@ gum_try_alloc_n_pages_memfd (guint n_pages,
 
   gum_mprotect (base, page_size, GUM_PAGE_READ);
 
-  /* 63/65 restore RX after each patch commit, so the committed code slices do
-   * not need to stay writable from allocation time.  Leaving them RWX is what
-   * shows up as two /memfd:jit-cache rwxp lines in the external raw maps. */
-  if ((prot & GUM_PAGE_EXEC) != 0)
-    gum_mprotect ((guint8 *) base + page_size, size - page_size,
-        prot & ~GUM_PAGE_WRITE);
-
   return (guint8 *) base + page_size;
 }
 
