@@ -14,6 +14,8 @@ Nothing is deleted: the original atomic patchers live in scripts/legacy/.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +23,22 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 LEGACY = REPO / "scripts" / "legacy"
+
+
+def _state_path() -> Path | None:
+    raw = os.environ.get("V17_EXEC_STATE")
+    return Path(raw) if raw else None
+
+
+def _load_done(path: Path) -> set[str]:
+    try:
+        return set(json.loads(path.read_text(encoding="utf-8")).get("done", []))
+    except (OSError, ValueError):
+        return set()
+
+
+def _save_done(path: Path, done: set[str]) -> None:
+    path.write_text(json.dumps({"done": sorted(done)}), encoding="utf-8")
 
 
 def run_step(step, tree: str, check: bool = False, dry_run: bool = False) -> int:
@@ -52,11 +70,20 @@ def run_step(step, tree: str, check: bool = False, dry_run: bool = False) -> int
         cmd = [sys.executable, str(path)] + args
         if check and step.get("check", True):
             cmd.append("--check")
+    key = f"{name}|{'|'.join(str(a) for a in args)}"
+    state = _state_path()
+    done = _load_done(state) if state and not check and not dry_run else set()
+    if key in done:
+        print(f"[v17] SKIP duplicate: {name} {' '.join(args)}", flush=True)
+        return 0
     if dry_run:
         print("[dry-run] " + " ".join(cmd))
         return 0
     print("[v17] " + " ".join(cmd), flush=True)
     p = subprocess.run(cmd, cwd=str(REPO))
+    if p.returncode == 0 and state:
+        done.add(key)
+        _save_done(state, done)
     return p.returncode
 
 
