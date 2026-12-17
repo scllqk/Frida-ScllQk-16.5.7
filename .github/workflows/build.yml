@@ -90,6 +90,16 @@ jobs:
           else
             python3 scripts/v17/build_all.py
           fi
+      - name: Collect dist products
+        run: |
+          mkdir -p dist
+          cp out/scllqk-server dist/
+          cp build-identity.json dist/
+          [ -f dist/scllqk-gadget.so ] || cp out/scllqk-gadget.so dist/
+          file dist/*
+          ls -la dist/
+          find dist -maxdepth 1 -type f -exec md5sum {} + | tee dist/md5sums.txt
+
       - name: Upload artifacts
         # 配额表 6-12 小时才刷新：配额满时上传失败不应拖红整个构建。
         # Release 用的是 dist/ 磁盘文件，不依赖 artifact。
