@@ -23,7 +23,7 @@ ROWS = [
 ("02-02-smaps-keywords.py", "② 内存映射 / smaps 关键字 frida·gum", [], "proccloak 的 maps/smaps 输出层过滤"),
 ("02-03-smaps-stats.py", "② 内存映射 / smaps 统计字段差分", [], "注入态落在干净自然漂移内；KPM/行为层"),
 ("02-04-named-wx.py", "② 内存映射 / 具名 W+X", ["63-patch-code-restore-rx.py", "65-interceptor-restore-rx.py", "61-softened-code-pages-restore.py", "66-memfd-interceptor-thunks.py", "67-memfd-name-jit-cache.py"], ""),
-("02-05-java-bridge-exec-pages.py", "② 内存映射 / Java 桥匿名可执行页", ["79-exec-mprotect-memfd.py", "80-exec-mprotect-jsheap-scope.py", "81-libffi-exec-memfd.py", {"name": "74-libffi-memfd-wx.sh", "args": ["{tree}"], "check": False}, "75-memfd-exec-page-allocator.py", "77-java-bridge-spawn-perform.py", "78-interceptor-commit-shadow.py"], ""),
+("02-05-java-bridge-exec-pages.py", "② 内存映射 / Java 桥匿名可执行页", ["53-backport-zymbiote.py", "79-exec-mprotect-memfd.py", "80-exec-mprotect-jsheap-scope.py", "81-libffi-exec-memfd.py", {"name": "74-libffi-memfd-wx.sh", "args": ["{tree}"], "check": False}, "75-memfd-exec-page-allocator.py", "77-java-bridge-spawn-perform.py", "78-interceptor-commit-shadow.py"], ""),
 ("02-06-mincore-holes.py", "② 内存映射 / mincore 地址空洞", [], "proccloak guard 改写；无持久空洞"),
 ("02-07-memfd-fd-leak.py", "② 内存映射 / memfd fd 泄漏", ["75-bootstrap-memfd-wx.py", "76-bootstrap-wx-split.py", "62-memfd-code-pages.py"], ""),
 ("02-08-linker-enum.py", "② 内存映射 / linker 枚举", ["59-linker-unlink.py"], ""),
