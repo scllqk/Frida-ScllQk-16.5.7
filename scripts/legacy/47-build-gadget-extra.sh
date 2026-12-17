@@ -12,7 +12,7 @@
 # 产物: dist/scllqk-gadget.so + dist/gadget-gtypes.json
 # ============================================================================
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 HOST="${1:-android-arm64}"
 IDENTITY="${2:-build-identity.json}"

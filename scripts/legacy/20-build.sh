@@ -17,7 +17,7 @@
 #        lib/agent/scllqk-agent.so, lib/gadget/scllqk-gadget.so, src/scllqk-helper}
 # ============================================================================
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 IMAGE=frida-build-env
 PLATFORM=linux/amd64
