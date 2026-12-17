@@ -298,9 +298,6 @@ VALA_EXTERN = r'''
 	[CCode (cname = "agent_libc_text_shadow_install")]
 	private extern static void install_libc_text_shadow ();
 
-	[CCode (cname = "agent_libc_text_shadow_refresh")]
-	private extern static void refresh_libc_text_shadow ();
-
 	[CCode (cname = "agent_libc_text_shadow_remove")]
 	private extern static void remove_libc_text_shadow ();
 
