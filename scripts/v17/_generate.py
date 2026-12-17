@@ -66,6 +66,7 @@ PHASE = {
     "51-wrap-system-server-launch-timeout.py": "java", "52-patch-arm64-interceptor.py": "java",
     "54-restore-art-flags.py": "java",
     "74-libffi-memfd-wx.sh": "gum",
+    "77-java-bridge-spawn-perform.py": "java",  # patches generated build/*/frida-java-bridge/index.js
     "30-postbuild-patch.sh": "post", "36-identity-config.py": "pre",
     "37-gen-sepolicy.py": "post", "39-patch-enum-nicks.py": "post",
     "41-patch-source-paths.py": "post", "46-patch-gadget-gtypes.py": "post",
