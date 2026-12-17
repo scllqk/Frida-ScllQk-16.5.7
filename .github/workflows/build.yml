@@ -93,12 +93,12 @@ jobs:
       - name: Collect dist products
         run: |
           mkdir -p dist
-          cp out/scllqk-server dist/
-          cp build-identity.json dist/
+          # build_all.py already collected the fully patched first-build server
+          # before 47 rebuilt out/; never overwrite it with the second build.
           [ -f dist/scllqk-gadget.so ] || cp out/scllqk-gadget.so dist/
           file dist/*
           ls -la dist/
-          find dist -maxdepth 1 -type f -exec md5sum {} + | tee dist/md5sums.txt
+          find dist -maxdepth 1 -type f ! -name md5sums.txt -exec md5sum {} + | tee dist/md5sums.txt
 
       - name: Upload artifacts
         # 配额表 6-12 小时才刷新：配额满时上传失败不应拖红整个构建。

@@ -100,6 +100,12 @@ def main() -> int:
                              "--identity", str(REPO / "build-identity.json"), "--out", str(REPO / "dist")]))
     for n in POST:
         steps.append(("v17", (n, "post")))
+    # 47 rebuilds src/frida-mod from scratch and overwrites out/scllqk-server
+    # with a second-build server missing 57/58/59 source patches.  Collect the
+    # fully patched first-build server here, before 47 runs.
+    steps.append(("legacy", ["bash", "-c",
+        "mkdir -p dist && cp out/scllqk-server dist/scllqk-server && "
+        "cp build-identity.json dist/build-identity.json"]))
     if not args.skip_gadget:
         steps.append(("legacy", ["bash", str(LEGACY / "47-build-gadget-extra.sh"),
                                  "android-arm64", "build-identity.json"]))
