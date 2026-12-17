@@ -28,7 +28,7 @@
 | `04-04-native-hook-write.py` | ④ 代码完整性 / 显式 native hook 后的写入 | 78-interceptor-commit-shadow.py, 58-libc-text-shadow.py |
 | `04-05-got-plt.py` | ④ 代码完整性 / GOT·PLT 指向隐藏 agent | 59-linker-unlink.py |
 | `04-06-artmethod.py` | ④ 代码完整性 / ArtMethod flags·entry·method_integrity | 34-patch-java-bridge.py, 54-restore-art-flags.py, 52-patch-arm64-interceptor.py, 51-wrap-system-server-launch-timeout.py |
-| `05-01-transport-identity.py` | ⑤ 网络字符串 / 默认端口·进程名 | 36-identity-config.py, 10-source-mod.py |
+| `05-01-transport-identity.py` | ⑤ 网络字符串 / 默认端口·进程名 | 10-source-mod.py, 17-skip-selinux-write.py, 15-rename-meson-refs.py |
 | `05-02-proc-net-tcp.py` | ⑤ 网络字符串 / /proc/net/tcp | —（KPM/行为层） |
 | `05-03-netlink.py` | ⑤ 网络字符串 / netlink sock_diag | —（KPM/行为层） |
 | `05-04-frida-rpc.py` | ⑤ 网络字符串 / 运行时 frida:rpc | 30-postbuild-patch.sh, 49-patch-misc-strings.py |
