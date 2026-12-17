@@ -141,7 +141,6 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
 
   memcpy ((void *) page, clean, SCL_PAGE);
   __builtin___clear_cache ((char *) page, (char *) page + SCL_PAGE);
-  (void) mprotect ((void *) page, SCL_PAGE, PROT_READ | PROT_EXEC);
 
   rc = syscall (SYS_prctl, SCL_WX_PATCH, 0UL, page,
       (unsigned long) patched, SCL_PAGE);
@@ -152,13 +151,17 @@ scl_libc_shadow_page (unsigned long page, unsigned long file_offset,
           PROT_READ | PROT_WRITE | PROT_EXEC);
       memcpy ((void *) page, patched, SCL_PAGE);
       __builtin___clear_cache ((char *) page, (char *) page + SCL_PAGE);
-      (void) mprotect ((void *) page, SCL_PAGE, PROT_READ | PROT_EXEC);
       goto beach;
     }
 
   scl_shadow_pages[scl_shadow_page_count++] = page;
 
 beach:
+  /* Every shadow target page must end up RX, including the refresh path where
+   * memcmp(clean, patched) == 0 and we skip installing a new shadow.  A prior
+   * gum_ensure_code_readable() may have left the page RWX even though its
+   * bytes are clean, so restoring protection here closes that gap. */
+  (void) mprotect ((void *) page, SCL_PAGE, PROT_READ | PROT_EXEC);
   (void) munmap (patched, SCL_PAGE);
   munmap (clean, SCL_PAGE);
   close (fd);
