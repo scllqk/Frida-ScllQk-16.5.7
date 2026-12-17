@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the raw ARM64 Zymbiote payload that is embedded into frida-data-android.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 NDK="${ANDROID_NDK_ROOT:-}"
 if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then

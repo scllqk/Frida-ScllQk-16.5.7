@@ -9,7 +9,7 @@
 #  2) `make ... | tail -N` 会等管道 EOF，构建期间完全没有输出，看起来像卡死。
 #     改为 stdbuf 行缓冲 + tee 到日志文件，构建中即可 tail -f 观察。
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 BUILD_DIR="src/frida-mod/build"
 TOOLCHAIN_BIN="$PWD/src/frida-mod/deps/toolchain-linux-x86_64/bin"

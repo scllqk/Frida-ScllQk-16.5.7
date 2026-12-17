@@ -2,7 +2,7 @@
 # 与 CI 的 postbuild 链一致：30 → 39 → 41 → 断言 → 48(gtypes) → 断言
 # 用法: bash scripts/legacy/91-postbuild-full.sh [build-identity.json]
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 IDENTITY="${1:-build-identity.json}"
 FILES=(out/scllqk-server)

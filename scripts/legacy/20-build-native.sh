@@ -13,7 +13,7 @@
 #        lib/agent/scllqk-agent.so, lib/gadget/scllqk-gadget.so, src/scllqk-helper}
 # ============================================================================
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 TARGET_HOST="${1:-android-arm64}"
 
@@ -38,7 +38,7 @@ node --version 2>/dev/null | grep -qE '^v(1[89]|[2-9][0-9])' || {
 }
 
 TREE=src/frida-mod
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"   # 仓库根（vendor/ 所在），绝对路径防 cd 漂移
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"   # 仓库根（vendor/ 所在），绝对路径防 cd 漂移
 cd "$TREE"
 
 # ---------- toolchain ----------

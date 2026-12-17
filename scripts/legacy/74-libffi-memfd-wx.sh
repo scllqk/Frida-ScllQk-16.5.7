@@ -28,7 +28,7 @@
 # 之后: 必须再跑一次 scripts/legacy/90-build-make.sh 让 gum/agent/gadget 重新链接。
 # ============================================================================
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 REPO_ROOT="$PWD"
 FRIDA_MOD="$REPO_ROOT/src/frida-mod"

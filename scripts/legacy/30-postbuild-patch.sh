@@ -20,7 +20,7 @@
 # 产物: out/scllqk-server scllqk-agent.so scllqk-gadget.so
 # ============================================================================
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 IDENTITY="build-identity.json"
 CLIENT_LIB="${FRIDA_CLIENT_LIB:-}"
